@@ -27,10 +27,23 @@ cargo test --lib --features linux-pkg-config
 cargo build --release --bin rustdesk --features linux-pkg-config
 ```
 
-## 3. Install Binary and `rc.d` Service
+## 3. Install Binary, Desktop Launcher, and `rc.d` Service
+
+You can use the helper script (builds `--release` automatically if missing, installs `/usr/local/bin/rustdesk`, icon, and MATE/XDG menu entry):
+
+```sh
+./res/freebsd/install.sh --build                # build & install GUI/CLI + desktop launcher
+./res/freebsd/install.sh --build --with-service # also install, enable, and start rc.d service
+./res/freebsd/install.sh --uninstall            # remove installed files and disable service
+```
+
+Or install manually:
 
 ```sh
 sudo install -m 0755 target/release/rustdesk /usr/local/bin/rustdesk
+sudo install -d /usr/local/share/icons/hicolor/128x128/apps
+sudo install -m 0644 res/128x128.png /usr/local/share/icons/hicolor/128x128/apps/rustdesk.png
+sudo install -m 0644 res/freebsd/rustdesk.desktop /usr/local/share/applications/rustdesk.desktop
 sudo install -m 0555 res/freebsd/rustdesk.rc /usr/local/etc/rc.d/rustdesk
 sudo service rustdesk enable
 sudo service rustdesk start

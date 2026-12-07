@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=RustDesk
+GenericName=Remote Desktop
+GenericName[pt_BR]=Área de Trabalho Remota
+Comment=Remote Desktop Client and Server
+Comment[pt_BR]=Cliente e Servidor de Área de Trabalho Remota
+Exec=/usr/local/bin/rustdesk %u
+Icon=rustdesk
+Terminal=false
+Type=Application
+Categories=Network;RemoteAccess;
+StartupWMClass=rustdesk
