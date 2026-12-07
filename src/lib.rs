@@ -30,6 +30,8 @@ pub mod ipc;
     feature = "flutter"
 )))]
 pub mod ui;
+#[cfg(all(target_os = "freebsd", not(feature = "flutter")))]
+pub mod gtk_ui;
 pub(crate) mod update_metadata;
 pub(crate) mod update_hash;
 #[cfg(target_os = "macos")]

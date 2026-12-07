@@ -1,8 +1,8 @@
 # RustDesk Native on FreeBSD 15 / GhostBSD 26
 
-This branch (`freebsd-native`) compiles and runs RustDesk **natively on FreeBSD 15 / GhostBSD 26** (`x86_64-unknown-freebsd`) in **headless / service / CLI / tray host mode** over X11/XLibre and PulseAudio, without requiring Linuxulator.
+This branch (`freebsd-native`) compiles and runs RustDesk **natively on FreeBSD 15 / GhostBSD 26** (`x86_64-unknown-freebsd`) over X11/XLibre and PulseAudio, without requiring Linuxulator.
 
-> **Note on GUI:** Flutter does not have an official native FreeBSD desktop target, and Sciter does not distribute FreeBSD binaries. This native build provides the full **host/daemon backend** (incoming remote desktop control over X11/XLibre, audio via PulseAudio, clipboard, file transfer, remote terminal, system tray `--tray`, `rc.d` service, and CLI commands such as `--get-id`, `--password`, `--service`, `--server`). To *initiate* outgoing GUI sessions from FreeBSD/GhostBSD, use the RustDesk Web Client in a browser.
+> **Note on GUI:** Flutter does not have an official native FreeBSD desktop target and Sciter does not distribute FreeBSD binaries. This branch includes a lightweight **native GTK3 GUI** (`src/gtk_ui.rs`) so you can both **receive** incoming connections and **initiate** outgoing remote desktop sessions natively on FreeBSD/GhostBSD (main window with local ID, temporary password, connection status, ID/Relay server configuration, recent sessions, and a remote viewer with video rendering, keyboard/mouse input, password/2FA dialogs, multi-monitor switching, `Ctrl+Alt+Del`, and fullscreen).
 
 ## 1. Install Native FreeBSD Build & Runtime Dependencies
 
@@ -36,19 +36,23 @@ sudo service rustdesk enable
 sudo service rustdesk start
 ```
 
-### Useful CLI Commands
+### Usage (GUI & CLI)
 
 ```sh
+rustdesk                                        # open native GTK3 main window
+rustdesk --connect <REMOTE_ID>                  # open remote viewer directly
+rustdesk --connect <REMOTE_ID> --password <PW>  # connect with password
 rustdesk --version
 rustdesk --get-id
 sudo rustdesk --password "your-permanent-password"
-rustdesk --server      # run host server directly in current X11 session
-rustdesk --tray        # start GTK3 system tray icon
+rustdesk --server                               # run host server directly in current X11 session
+rustdesk --tray                                 # start GTK3 system tray icon
 ```
 
 ## 4. Architecture & Changes in This Branch
 
 - **Workspace & crates**: Enables `target_os = "freebsd"` across `libs/base`, `libs/scrap` (X11/XCB + `pkg-config`), `libs/enigo` (X11/libxdo/tfc), `libs/libxdo-sys-stub`, and `src/`.
+- **Native GTK3 GUI** (`src/gtk_ui.rs`): Lightweight native FreeBSD desktop client built on `gtk 0.18` / `cairo` implementing `InvokeUiSession` directly against RustDesk's session engine.
 - **Patched third-party crates** ([libs/freebsd-patches/](../../libs/freebsd-patches/)): Local `[patch]` entries enabling `target_os = "freebsd"` on `rdev`, `tfc`, `magnum-opus`, `arboard`, `tray-icon`, `muda`, and `system_shutdown`.
 - **Native FreeBSD IPC authentication** (`src/ipc/auth.rs`): Uses `getpeereid`, `LOCAL_PEERCRED` (`xucred.cr_pid`), and `sysctl(CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, pid)`.
 - **ConsoleKit2 & GhostBSD integration**: Falls back to `ck-list-sessions`, `/var/run/xdg/<user>`, `procstat -e` for process environment inspection, MATE desktop session detection (`mate-panel` / `mate-session`), and FreeBSD `rc.d` (`service`).
