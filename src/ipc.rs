@@ -9,7 +9,7 @@ pub(crate) mod unix_credentials;
 #[cfg(windows)]
 #[path = "ipc/windows.rs"]
 mod ipc_windows;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 #[path = "ipc/fs.rs"]
 mod ipc_fs;
 // The DRM/KMS capture producer, the `_drm` channel and its SCM_RIGHTS framing live in their own
@@ -39,7 +39,7 @@ use crate::{
 use bytes::Bytes;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use clipboard::ClipboardFile;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use hbb_common::anyhow;
 use hbb_common::{
     allow_err, bail, bytes,
@@ -62,7 +62,7 @@ pub(crate) use ipc_auth::authorize_windows_portable_service_ipc_connection;
 pub(crate) use ipc_auth::ensure_peer_executable_matches_current_by_pid_opt;
 #[cfg(windows)]
 pub(crate) use ipc_auth::log_rejected_windows_ipc_connection;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 use ipc_auth::{
     active_uid, authorize_service_scoped_ipc_connection, authorize_unix_main_ipc_connection,
 };
@@ -78,7 +78,7 @@ pub(crate) use ipc_auth::{
     ensure_peer_executable_matches_current_by_fd, is_allowed_service_peer_uid,
     log_rejected_uinput_connection, peer_uid_from_fd,
 };
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ipc_fs::terminal_count_candidate_uids;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use ipc_fs::{
@@ -149,7 +149,7 @@ pub async fn connect_service(ms_timeout: u64) -> ResultType<ConnectionTmpl<ConnC
     connect(ms_timeout, crate::POSTFIX_SERVICE).await
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 pub(crate) async fn connect_root_service(
     ms_timeout: u64,
 ) -> ResultType<ConnectionTmpl<ConnClient>> {
@@ -516,7 +516,7 @@ pub enum Data {
         not(any(target_os = "android", target_os = "ios"))
     ))]
     ControllingSessionCount(usize),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     TerminalSessionCount(usize),
     #[cfg(target_os = "windows")]
     PortForwardSessionCount(Option<usize>),
@@ -1264,7 +1264,7 @@ async fn handle(data: Data, stream: &mut Connection) {
         Data::ControllingSessionCount(count) => {
             crate::updater::update_controlling_session_count(count);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         Data::TerminalSessionCount(_) => {
             let count = crate::terminal_service::get_terminal_session_count(true);
             allow_err!(stream.send(&Data::TerminalSessionCount(count)).await);
@@ -1628,7 +1628,7 @@ pub async fn connect_for_uid(
     Ok(conn)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[tokio::main(flavor = "current_thread")]
 pub async fn start_pa() {
     use crate::audio_service::AUDIO_DATA_SIZE_U8;
@@ -2415,7 +2415,7 @@ pub async fn update_controlling_session_count(count: usize) -> ResultType<()> {
     set_data_async(&Data::ControllingSessionCount(count)).await
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[tokio::main(flavor = "current_thread")]
 pub async fn get_terminal_session_count() -> ResultType<usize> {
     let timeout_ms = 1_000;
@@ -2423,7 +2423,13 @@ pub async fn get_terminal_session_count() -> ResultType<usize> {
     let candidate_uids = terminal_count_candidate_uids(effective_uid);
     let mut last_err: Option<anyhow::Error> = None;
     for candidate_uid in candidate_uids {
+        #[cfg(target_os = "linux")]
         let socket_path = Config::ipc_path_for_uid(candidate_uid, "");
+        #[cfg(target_os = "freebsd")]
+        let socket_path = {
+            let _ = candidate_uid;
+            Config::ipc_path("")
+        };
         let connect_result = timeout(timeout_ms, Endpoint::connect(&socket_path))
             .await
             .map_err(|err| {

@@ -12,7 +12,7 @@ rcvar="rustdesk_enable"
 load_rc_config "${name}"
 
 : "${rustdesk_enable:=NO}"
-: "${rustdesk_bin:=/compat/linux/usr/bin/rustdesk}"
+: "${rustdesk_bin:=/usr/local/bin/rustdesk}"
 : "${rustdesk_pidfile:=/var/run/${name}.pid}"
 
 pidfile="${rustdesk_pidfile}"

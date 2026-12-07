@@ -3,9 +3,13 @@ use dbus::{
     blocking::{stdintf::org_freedesktop_dbus::Properties, Connection},
     Path,
 };
+#[cfg(target_os = "freebsd")]
+use base::platform::linux::users;
+#[cfg(target_os = "linux")]
+use hbb_common::users;
 use hbb_common::{
     anyhow::{ensure, Context},
-    timeout, tokio, users, whoami, ResultType,
+    timeout, tokio, whoami, ResultType,
 };
 
 const SESSION_LOOKUP_TIMEOUT_MS: u64 = 2_000;

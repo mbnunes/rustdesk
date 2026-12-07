@@ -29,8 +29,14 @@ fn main() -> std::process::ExitCode {
     // Preserve command failures, notably verified macOS offline update failures,
     // as a non-zero process exit status for CLI callers.
     let exit_code = match crate::core_main::core_main() {
-        Some(crate::core_main::CoreMainAction::StartUi(mut args)) => {
-            ui::start(&mut args);
+        Some(crate::core_main::CoreMainAction::StartUi(mut _args)) => {
+            #[cfg(not(target_os = "freebsd"))]
+            ui::start(&mut _args);
+            #[cfg(target_os = "freebsd")]
+            eprintln!(
+                "RustDesk on FreeBSD runs in headless/service mode (no native GUI). \
+                 Use --service, --server, --tray, --get-id, or --password."
+            );
             std::process::ExitCode::SUCCESS
         }
         Some(crate::core_main::CoreMainAction::ExitFailure(err)) => {

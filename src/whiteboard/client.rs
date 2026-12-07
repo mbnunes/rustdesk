@@ -155,19 +155,19 @@ async fn start_whiteboard_() -> ResultType<()> {
         #[allow(unused_assignments)]
         let mut args = vec!["--whiteboard"];
         #[allow(unused_mut)]
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         let mut user = None;
 
         let run_done;
         if crate::platform::is_root() {
             let mut res = Ok(None);
             for _ in 0..10 {
-                #[cfg(not(any(target_os = "linux")))]
+                #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
                 {
                     log::debug!("Start whiteboard");
                     res = crate::platform::run_as_user(args.clone());
                 }
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                 {
                     log::debug!("Start whiteboard");
                     res = crate::platform::run_as_user(

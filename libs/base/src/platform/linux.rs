@@ -1,7 +1,43 @@
 use hbb_common::ResultType;
 // Kept in hbb_common because `config::patch()` needs the shell lookup; re-exported
 // here so the long-standing `platform::linux::CMD_SH` paths are unchanged.
+#[cfg(target_os = "linux")]
 pub use hbb_common::sh::{run_cmds_trim_newline, CMD_LOGINCTL, CMD_PS, CMD_SH};
+#[cfg(target_os = "freebsd")]
+pub use users;
+#[cfg(target_os = "freebsd")]
+pub use x11;
+#[cfg(target_os = "freebsd")]
+lazy_static::lazy_static! {
+    pub static ref CMD_LOGINCTL: String = find_cmd_path("loginctl");
+    pub static ref CMD_PS: String = find_cmd_path("ps");
+    pub static ref CMD_SH: String = find_cmd_path("sh");
+}
+#[cfg(target_os = "freebsd")]
+fn find_cmd_path(cmd: &'static str) -> String {
+    for prefix in ["/bin", "/usr/bin", "/usr/local/bin"] {
+        let test_cmd = format!("{}/{}", prefix, cmd);
+        if Path::new(&test_cmd).exists() {
+            return test_cmd;
+        }
+    }
+    if let Ok(output) = Command::new("which").arg(cmd).output() {
+        if output.status.success() {
+            return String::from_utf8_lossy(&output.stdout).trim().to_string();
+        }
+    }
+    cmd.to_string()
+}
+#[cfg(target_os = "freebsd")]
+pub fn run_cmds_trim_newline(cmds: &str) -> ResultType<String> {
+    let output = Command::new(CMD_SH.as_str()).args(["-c", cmds]).output()?;
+    let out = String::from_utf8_lossy(&output.stdout);
+    Ok(if out.ends_with('\n') {
+        out[..out.len() - 1].to_string()
+    } else {
+        out.to_string()
+    })
+}
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -463,7 +499,7 @@ fn run_loginctl(args: Option<Vec<&str>>) -> std::io::Result<std::process::Output
 }
 
 /// forever: may not work
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub fn system_message(title: &str, msg: &str, forever: bool) -> ResultType<()> {
     let cmds: HashMap<&str, Vec<&str>> = HashMap::from([
         ("notify-send", [title, msg].to_vec()),

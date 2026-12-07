@@ -52,7 +52,7 @@ pub(crate) mod drm_capturer;
 pub mod uinput;
 #[cfg(target_os = "linux")]
 pub mod rdp_input;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub mod dbus;
 #[cfg(not(target_os = "android"))]
 pub mod input_service;
@@ -93,9 +93,9 @@ pub struct ConnectionMeta {
     pub is_kcp: bool,
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
 const CONFIG_SYNC_INTERVAL_SECS: f32 = 0.3;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
 // 3s is enough for at least one initial sync attempt:
 // 0.3s backoff + up to 1s connect timeout + up to 1s response timeout.
 const CONFIG_SYNC_INITIAL_WAIT_SECS: u64 = 3;
@@ -667,7 +667,7 @@ pub async fn start_server(is_server: bool, no_server: bool) {
     use std::sync::Once;
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         {
             log::info!("DISPLAY={:?}", std::env::var("DISPLAY"));
             log::info!("XAUTHORITY={:?}", std::env::var("XAUTHORITY"));
@@ -731,7 +731,7 @@ pub async fn start_server(is_server: bool, no_server: bool) {
         if input_service::wayland_use_uinput() {
             allow_err!(input_service::setup_uinput(0, 1920, 0, 1080).await);
         }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
         wait_initial_config_sync().await;
         allow_err!(crate::trusted_devices::initialize());
         #[cfg(target_os = "windows")]
@@ -834,7 +834,7 @@ pub async fn start_ipc_url_server() {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
 async fn wait_initial_config_sync() {
     if crate::platform::is_root() {
         return;
@@ -866,7 +866,7 @@ async fn wait_initial_config_sync() {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
 async fn sync_and_watch_config_dir(sync_done_tx: Option<tokio::sync::oneshot::Sender<()>>) {
     let mut cfg0 = (Config::get(), Config2::get());
     let mut synced = false;

@@ -154,7 +154,7 @@ impl Subscriber for MouseCursorSub {
     }
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
 struct LockModesHandler {
     caps_lock_changed: bool,
     num_lock_changed: bool,
@@ -170,9 +170,14 @@ impl LockModesHandler {
     }
 
     #[inline]
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "macos"
+    ))]
     fn new_handler(key_event: &KeyEvent, _is_numpad_key: bool) -> Self {
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
         {
             Self::new(key_event, _is_numpad_key)
         }
@@ -198,7 +203,7 @@ impl LockModesHandler {
         }
     }
 
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
     fn new(key_event: &KeyEvent, is_numpad_key: bool) -> Self {
         let mut en = ENIGO.lock().unwrap();
         let event_caps_enabled = Self::is_modifier_enabled(key_event, ControlKey::CapsLock);
@@ -262,7 +267,7 @@ impl LockModesHandler {
     }
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
 impl Drop for LockModesHandler {
     fn drop(&mut self) {
         // Do not change led state if is Wayland uinput.
@@ -954,7 +959,7 @@ pub fn fix_key_down_timeout_at_exit() {
 }
 
 #[inline]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub fn clear_remapped_keycode() {
     ENIGO.lock().unwrap().tfc_clear_remapped();
 }
@@ -1569,7 +1574,7 @@ pub async fn lock_screen() {
 }
 
 #[inline]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub fn handle_key(evt: &KeyEvent) {
     handle_key_(evt);
 }
@@ -1613,7 +1618,7 @@ pub fn reset_input_ondisconn() {
 fn sim_rdev_rawkey_position(code: KeyCode, keydown: bool) {
     #[cfg(target_os = "windows")]
     let rawkey = RawKey::ScanCode(code);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     let rawkey = RawKey::LinuxXorgKeycode(code);
     // // to-do: test android
     // #[cfg(target_os = "android")]
@@ -1768,7 +1773,7 @@ fn has_hotkey_modifiers(key_event: &KeyEvent) -> bool {
             || v == ControlKey::Meta.value()
             || v == ControlKey::RWin.value()
             || {
-                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
                 {
                     v == ControlKey::Alt.value() || v == ControlKey::RAlt.value()
                 }
@@ -2430,7 +2435,7 @@ fn skip_led_sync_control_key(key: &ControlKey) -> bool {
 }
 
 #[inline]
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
 fn is_numpad_control_key(key: &ControlKey) -> bool {
     matches!(
         key,
@@ -2496,7 +2501,7 @@ pub fn handle_key_(evt: &KeyEvent) {
             if !skip_led_sync_control_key(&key) {
                 #[cfg(target_os = "macos")]
                 let is_numpad_key = false;
-                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
                 let is_numpad_key = is_numpad_control_key(&key);
                 _lock_mode_handler = Some(LockModesHandler::new_handler(&evt, is_numpad_key));
             }
@@ -2509,7 +2514,7 @@ pub fn handle_key_(evt: &KeyEvent) {
                 if !skip_led_sync_rdev_key(&key) {
                     #[cfg(target_os = "macos")]
                     let is_numpad_key = false;
-                    #[cfg(any(target_os = "windows", target_os = "linux"))]
+                    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
                     let is_numpad_key = crate::keyboard::is_numpad_rdev_key(&key);
                     _lock_mode_handler = Some(LockModesHandler::new_handler(evt, is_numpad_key));
                 }

@@ -1,6 +1,6 @@
 #[cfg(not(target_os = "android"))]
 use arboard::{ClipboardData, ClipboardFormat};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use arboard::{LinuxClipboardKind, SetExtLinux};
 use hbb_common::{bail, log, ResultType};
 use base::message_proto::*;
@@ -81,7 +81,7 @@ pub fn check_clipboard(
     Some(msg)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub fn peek_clipboard(
     ctx: &mut Option<ClipboardContext>,
     side: ClipboardSide,
@@ -193,7 +193,7 @@ pub fn try_empty_clipboard_files_sync(_side: ClipboardSide, _conn_id: i32) -> Re
     }
     #[allow(unused_mut)]
     if let Some(mut ctx) = ctx.as_mut() {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         {
             use clipboard::platform::unix;
             if unix::fuse::empty_local_files(_side == ClipboardSide::Client, _conn_id) {
@@ -294,7 +294,7 @@ fn append_owner_marker(mut data: Vec<ClipboardData>, side: ClipboardSide) -> Vec
     data
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub fn set_text_clipboard_with_owner_sync(text: &str, side: ClipboardSide) -> ResultType<()> {
     let mut ctx = CLIPBOARD_CTX.lock().unwrap();
     if ctx.is_none() {
@@ -325,11 +325,11 @@ pub struct ClipboardContext {
 impl ClipboardContext {
     pub fn new() -> ResultType<ClipboardContext> {
         let board;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
         {
             board = arboard::Clipboard::new()?;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         {
             let mut i = 1;
             loop {
@@ -467,7 +467,7 @@ impl ClipboardContext {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn set_with_owner_marker_for_linux(&mut self, data: &[ClipboardData]) -> ResultType<()> {
         let _lock = ARBOARD_MTX.lock().unwrap();
         self.inner
@@ -544,7 +544,7 @@ impl ClipboardContext {
 
                 // Don't use `base::platform::linux::is_kde()` here.
                 // It's not correct in the server process.
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                 let is_kde_x11 = base::platform::linux::is_kde_session()
                     && crate::platform::linux::is_x11();
                 #[cfg(target_os = "macos")]
@@ -591,7 +591,7 @@ pub fn get_current_clipboard_msg(
     side: ClipboardSide,
 ) -> Option<Message> {
     // Clipboard changes can be skipped while synchronization is disabled.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     if !clipboard_listener::is_ready() {
         log::error!("Cannot read initial clipboard before the listener is ready");
         return None;
@@ -921,7 +921,7 @@ pub fn get_clipboards_msg(client: bool) -> Option<Message> {
 #[cfg(not(target_os = "android"))]
 pub mod clipboard_listener {
     use clipboard_master::{CallbackResult, ClipboardHandler, Master, Shutdown};
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     use hbb_common::tokio::sync::watch;
     use hbb_common::{bail, log, ResultType};
     use std::{
@@ -951,7 +951,7 @@ pub mod clipboard_listener {
         CLIPBOARD_GENERATION.load(Ordering::SeqCst)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub fn is_ready() -> bool {
         let listener = CLIPBOARD_LISTENER.lock().unwrap();
         let ready = listener
@@ -967,7 +967,7 @@ pub mod clipboard_listener {
                 .unwrap_or(false)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub async fn wait_for_ready() -> ResultType<()> {
         let Some(mut ready) = CLIPBOARD_LISTENER.lock().unwrap().ready.clone() else {
             bail!("Clipboard listener has not started");
@@ -981,12 +981,12 @@ pub mod clipboard_listener {
 
     struct Handler {
         subscribers: Arc<Mutex<HashMap<String, Sender<ClipboardEvent>>>>,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         ready: Option<watch::Sender<bool>>,
     }
 
     impl ClipboardHandler for Handler {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         fn on_clipboard_ready(&mut self) {
             // A restart must invalidate older snapshots, including on X11 or an empty selection.
             CLIPBOARD_GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -1028,7 +1028,7 @@ pub mod clipboard_listener {
                 )))
                 .ok();
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             if self.ready.is_some() {
                 // Subscribers must receive the error before a failed startup stops.
                 return CallbackResult::StopWithError(error);
@@ -1041,7 +1041,7 @@ pub mod clipboard_listener {
     pub struct ClipboardListener {
         subscribers: Arc<Mutex<HashMap<String, Sender<ClipboardEvent>>>>,
         handle: Option<(Shutdown, JoinHandle<()>)>,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         ready: Option<watch::Receiver<bool>>,
     }
 
@@ -1057,11 +1057,11 @@ pub mod clipboard_listener {
         cleanup_stale_listener(&mut listener_lock);
         if listener_lock.handle.is_none() {
             log::info!("Start clipboard listener thread");
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             let (tx_ready, rx_ready) = watch::channel(false);
             let handler = Handler {
                 subscribers: listener_lock.subscribers.clone(),
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                 ready: Some(tx_ready),
             };
             let (tx_start_res, rx_start_res) = channel();
@@ -1077,7 +1077,7 @@ pub mod clipboard_listener {
                 }
             };
             listener_lock.handle = Some((shutdown, h));
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             {
                 // Initial-sync tasks await backend readiness without blocking the connection loop.
                 listener_lock.ready = Some(rx_ready);

@@ -13,10 +13,10 @@ use hbb_common::{
 use serde_derive::{Deserialize, Serialize};
 use std::{collections::HashMap, io::ErrorKind, path::Path};
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 const SYNC_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 pub fn log_sync_error(error: impl std::fmt::Display) {
     hbb_common::throttled_log!(
         SYNC_LOG_INTERVAL,
@@ -44,7 +44,7 @@ pub async fn update_auth<T: Send + 'static>(
     .await
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos", test))]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd", target_os = "macos", test))]
 pub fn sync_config(value: Config, options: Config2) -> ResultType<()> {
     let _storage = super::storage()?;
     Config::set(value);

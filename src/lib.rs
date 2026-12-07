@@ -1,4 +1,4 @@
-#[cfg(any(test, not(target_os = "linux")))]
+#[cfg(any(test, not(any(target_os = "linux", target_os = "freebsd"))))]
 mod audio_resampler;
 mod keyboard;
 /// cbindgen:ignore
@@ -26,6 +26,7 @@ pub mod ipc;
 #[cfg(not(any(
     target_os = "android",
     target_os = "ios",
+    target_os = "freebsd",
     feature = "flutter"
 )))]
 pub mod ui;
@@ -69,7 +70,12 @@ mod ui_session_interface;
 
 mod hbbs_http;
 
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "macos"
+))]
 pub mod clipboard_file;
 
 pub mod privacy_mode;

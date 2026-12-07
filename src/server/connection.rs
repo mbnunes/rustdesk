@@ -3176,7 +3176,7 @@ impl Connection<'_> {
                     }
                 }
             };
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
             let is_logon = || crate::platform::is_prelogin() || crate::platform::is_locked();
             #[cfg(any(target_os = "android", target_os = "ios"))]
             let is_logon = || crate::platform::is_prelogin();
@@ -4289,7 +4289,7 @@ impl Connection<'_> {
         true
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "freebsd"))]
     fn fill_terminal_user_token(
         &mut self,
         _username: &str,
@@ -6671,12 +6671,12 @@ async fn start_ipc(
         if crate::platform::is_root() {
             let mut res = Ok(None);
             for _ in 0..10 {
-                #[cfg(not(any(target_os = "linux")))]
+                #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
                 {
                     log::debug!("Start cm");
                     res = crate::platform::run_as_user(args.clone());
                 }
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                 {
                     log::debug!("Start cm");
                     res = crate::platform::run_as_user(args.clone(), None, None::<(&str, &str)>);

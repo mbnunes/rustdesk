@@ -12,6 +12,10 @@ pub fn dispatch_wayland_display_probe() {
         wayland_display_probe_child_main();
     }
 }
+#[cfg(target_os = "freebsd")]
+use base::platform::linux::users::{get_user_by_name, os::unix::UserExt};
+#[cfg(target_os = "linux")]
+use hbb_common::users::{get_user_by_name, os::unix::UserExt};
 use hbb_common::{
     allow_err,
     anyhow::anyhow,
@@ -20,7 +24,6 @@ use hbb_common::{
     libc::{c_char, c_int, c_long, c_uint, c_ulong, c_void},
     log,
     regex::{Captures, Regex},
-    users::{get_user_by_name, os::unix::UserExt},
 };
 use base::message_proto::{DisplayInfo, Resolution};
 use libxdo_sys::{self, xdo_t, Window};
@@ -296,7 +299,10 @@ thread_local! {
 }
 
 pub fn right_alt_is_level3_shift() -> ResultType<bool> {
+    #[cfg(target_os = "linux")]
     use hbb_common::x11::{keysym, xlib};
+    #[cfg(target_os = "freebsd")]
+    use base::platform::linux::x11::{keysym, xlib};
     const XKB_USE_CORE_KBD: c_uint = 0x0100;
     // A fresh connection avoids Xlib's stale keymap cache after a layout switch.
     // This query runs only for a matched chord with physical Right Alt held.
@@ -860,16 +866,19 @@ pub fn get_cursor_data(hcursor: u64) -> ResultType<CursorData> {
 }
 
 fn start_uinput_service() {
-    use crate::server::uinput::service;
-    std::thread::spawn(|| {
-        service::start_service_control();
-    });
-    std::thread::spawn(|| {
-        service::start_service_keyboard();
-    });
-    std::thread::spawn(|| {
-        service::start_service_mouse();
-    });
+    #[cfg(target_os = "linux")]
+    {
+        use crate::server::uinput::service;
+        std::thread::spawn(|| {
+            service::start_service_control();
+        });
+        std::thread::spawn(|| {
+            service::start_service_keyboard();
+        });
+        std::thread::spawn(|| {
+            service::start_service_mouse();
+        });
+    }
 }
 
 /// Suggests the best terminal type based on the environment.
@@ -2135,11 +2144,49 @@ where
             continue;
         }
 
-        // Read environ and extract matching variables. A read that fails -- the process exited
-        // between these two reads -- is a process carrying none of `names`, not a process to
-        // skip: skipping it would hand `newest_first` on to an older PID, where the pipeline
-        // this replaces stopped at the single PID its `tail -1` had already picked.
-        let environ = std::fs::read(proc_path.join("environ")).unwrap_or_default();
+#[cfg(target_os = "freebsd")]
+fn read_proc_environ(pid: u32, proc_path: &Path) -> Vec<u8> {
+    if let Ok(env) = std::fs::read(proc_path.join("environ")) {
+        if !env.is_empty() {
+            return env;
+        }
+    }
+    if let Ok(env) = std::fs::read(format!("/compat/linux/proc/{pid}/environ")) {
+        if !env.is_empty() {
+            return env;
+        }
+    }
+    let Ok(output) = Command::new("/usr/bin/procstat")
+        .args(["-h", "-e", &pid.to_string()])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut nul_sep = Vec::new();
+    for line in stdout.lines() {
+        // Format with `-h`: "<pid> <comm> KEY=VAL KEY2=VAL2 ..."
+        let mut parts = line.split_whitespace();
+        let _pid = parts.next();
+        let _comm = parts.next();
+        for token in parts {
+            if token.contains('=') {
+                nul_sep.extend_from_slice(token.as_bytes());
+                nul_sep.push(0);
+            }
+        }
+    }
+    nul_sep
+}
+
+#[cfg(target_os = "linux")]
+fn read_proc_environ(_pid: u32, proc_path: &Path) -> Vec<u8> {
+    std::fs::read(proc_path.join("environ")).unwrap_or_default()
+}
+        let environ = read_proc_environ(pid, &proc_path);
 
         let mut found = empty.clone();
         let mut found_count = 0usize;
@@ -3160,8 +3207,10 @@ impl Drop for SessionIdleInhibit {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub struct WakeLock(Option<keepawake::AwakeHandle>, Option<SessionIdleInhibit>);
 
+#[cfg(target_os = "linux")]
 impl WakeLock {
     pub fn new(display: bool, idle: bool, sleep: bool) -> Self {
         match keepawake::Builder::new()
@@ -3205,6 +3254,21 @@ impl WakeLock {
                 WakeLock(system, session)
             }
         }
+    }
+}
+
+#[cfg(target_os = "freebsd")]
+pub struct WakeLock(Option<SessionIdleInhibit>);
+
+#[cfg(target_os = "freebsd")]
+impl WakeLock {
+    pub fn new(display: bool, idle: bool, _sleep: bool) -> Self {
+        let session = if display || idle {
+            SessionIdleInhibit::new("incoming session")
+        } else {
+            None
+        };
+        WakeLock(session)
     }
 }
 

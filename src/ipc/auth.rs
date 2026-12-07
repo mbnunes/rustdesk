@@ -1,9 +1,14 @@
 use crate::ipc::{Connection, ConnectionTmpl};
 #[cfg(all(windows, not(feature = "flutter")))]
 use hbb_common::sha2::{Digest, Sha256};
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "macos",
+    target_os = "windows"
+))]
 use hbb_common::{anyhow, bail, log, ResultType};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 use hbb_common::{
     libc,
     tokio::io::{AsyncRead, AsyncWrite},
@@ -16,11 +21,16 @@ use std::io;
 use std::io::Read;
 #[cfg(target_os = "macos")]
 use std::os::unix::fs::MetadataExt;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 use std::os::unix::io::RawFd;
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "macos"
+))]
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -162,7 +172,7 @@ fn is_allowed_windows_portable_service_peer(
     matches!(client_is_system, Some(true))
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
 #[inline]
 pub(crate) fn is_allowed_service_peer_uid(peer_uid: u32, active_uid: Option<u32>) -> bool {
     // Root is allowed at the UID gate because the service side may run as root.
@@ -170,13 +180,13 @@ pub(crate) fn is_allowed_service_peer_uid(peer_uid: u32, active_uid: Option<u32>
     peer_uid == 0 || active_uid.is_some_and(|uid| uid == peer_uid)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos", test))]
 #[inline]
 fn is_allowed_unix_main_peer_uid(peer_uid: Option<u32>, server_uid: u32) -> bool {
     peer_uid == Some(0) || peer_uid == Some(server_uid)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos", test))]
 pub(super) fn verify_service_uid(peer_uid: Option<u32>) -> hbb_common::ResultType<()> {
     hbb_common::anyhow::ensure!(peer_uid == Some(0), "Unix IPC service peer is not root");
     Ok(())
@@ -197,7 +207,7 @@ fn active_uid_strict() -> Option<u32> {
     console_owner_uid()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[inline]
 fn active_uid_strict() -> Option<u32> {
     let reported_uid_raw = crate::platform::linux::get_active_userid();
@@ -213,7 +223,7 @@ fn active_uid_strict() -> Option<u32> {
     None
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 #[inline]
 pub(crate) fn active_uid() -> Option<u32> {
     active_uid_strict()
@@ -230,14 +240,14 @@ pub(crate) fn active_uid_cached() -> Option<u32> {
     crate::platform::linux::get_active_userid_cached()
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 #[inline]
 pub(crate) fn peer_uid_from_fd(fd: RawFd) -> Option<u32> {
     #[cfg(target_os = "linux")]
     {
         return peer_cred_from_fd(fd).map(|cred| cred.uid as u32);
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "freebsd"))]
     {
         let mut uid = 0;
         let mut gid = 0;
@@ -249,12 +259,47 @@ pub(crate) fn peer_uid_from_fd(fd: RawFd) -> Option<u32> {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 #[inline]
 fn peer_pid_from_fd(fd: RawFd) -> Option<u32> {
     #[cfg(target_os = "linux")]
     {
         return peer_cred_from_fd(fd).and_then(|cred| (cred.pid > 0).then_some(cred.pid as u32));
+    }
+    #[cfg(target_os = "freebsd")]
+    {
+        const SOL_LOCAL: libc::c_int = 0;
+        const XU_NGROUPS: usize = 16;
+        #[repr(C)]
+        union XucredTail {
+            _unused: *mut libc::c_void,
+            cr_pid: libc::pid_t,
+        }
+        #[repr(C)]
+        struct FreeBsdXucred {
+            cr_version: libc::c_uint,
+            cr_uid: libc::uid_t,
+            cr_ngroups: libc::c_short,
+            cr_groups: [libc::gid_t; XU_NGROUPS],
+            tail: XucredTail,
+        }
+        let mut cred: FreeBsdXucred = unsafe { std::mem::zeroed() };
+        let mut len = std::mem::size_of::<FreeBsdXucred>() as libc::socklen_t;
+        let rc = unsafe {
+            libc::getsockopt(
+                fd,
+                SOL_LOCAL,
+                libc::LOCAL_PEERCRED,
+                &mut cred as *mut _ as *mut libc::c_void,
+                &mut len,
+            )
+        };
+        let pid = unsafe { cred.tail.cr_pid };
+        if rc == 0 && pid > 0 {
+            Some(pid as u32)
+        } else {
+            None
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -298,7 +343,7 @@ fn peer_cred_from_fd(fd: RawFd) -> Option<libc::ucred> {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos", target_os = "windows"))]
 #[inline]
 fn current_exe_canonical_path() -> ResultType<PathBuf> {
     let current = std::env::current_exe()
@@ -324,6 +369,55 @@ fn peer_exe_canonical_path_by_pid(peer_pid: u32) -> ResultType<PathBuf> {
             err
         )
     })?;
+    fs::canonicalize(&peer_exe).map_err(|err| {
+        anyhow::anyhow!(
+            "Failed to canonicalize peer executable path '{}': {}",
+            peer_exe.display(),
+            err
+        )
+        .into()
+    })
+}
+
+#[cfg(target_os = "freebsd")]
+#[inline]
+fn peer_exe_canonical_path_by_pid(peer_pid: u32) -> ResultType<PathBuf> {
+    let mib = [
+        libc::CTL_KERN,
+        libc::KERN_PROC,
+        libc::KERN_PROC_PATHNAME,
+        peer_pid as libc::c_int,
+    ];
+    let mut len: libc::size_t = 0;
+    let rc = unsafe {
+        libc::sysctl(
+            mib.as_ptr(),
+            mib.len() as libc::c_uint,
+            std::ptr::null_mut(),
+            &mut len,
+            std::ptr::null(),
+            0,
+        )
+    };
+    if rc != 0 || len == 0 {
+        bail!("Failed to query peer process path length from pid {}", peer_pid);
+    }
+    let mut buffer = vec![0u8; len];
+    let rc = unsafe {
+        libc::sysctl(
+            mib.as_ptr(),
+            mib.len() as libc::c_uint,
+            buffer.as_mut_ptr() as *mut libc::c_void,
+            &mut len,
+            std::ptr::null(),
+            0,
+        )
+    };
+    if rc != 0 || len == 0 {
+        bail!("Failed to query peer process path from pid {}", peer_pid);
+    }
+    let end = buffer.iter().position(|&b| b == 0).unwrap_or(len);
+    let peer_exe = PathBuf::from(String::from_utf8_lossy(&buffer[..end]).into_owned());
     fs::canonicalize(&peer_exe).map_err(|err| {
         anyhow::anyhow!(
             "Failed to canonicalize peer executable path '{}': {}",
@@ -375,7 +469,7 @@ fn peer_exe_canonical_path_by_pid(peer_pid: u32) -> ResultType<PathBuf> {
     })
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos", target_os = "windows"))]
 #[inline]
 pub(crate) fn executable_paths_match(left: &Path, right: &Path) -> bool {
     #[cfg(target_os = "windows")]
@@ -479,7 +573,7 @@ fn portable_service_helper_is_trusted(
     peer_hash == current_hash
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos", target_os = "windows"))]
 #[inline]
 fn ensure_peer_executable_matches_current_by_pid(peer_pid: u32, postfix: &str) -> ResultType<()> {
     let peer_exe = peer_exe_canonical_path_by_pid(peer_pid)?;
@@ -504,7 +598,7 @@ fn ensure_peer_executable_matches_current_by_pid(peer_pid: u32, postfix: &str) -
     );
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos", target_os = "windows"))]
 #[inline]
 pub(crate) fn ensure_peer_executable_matches_current_by_pid_opt(
     peer_pid: Option<u32>,
@@ -516,7 +610,7 @@ pub(crate) fn ensure_peer_executable_matches_current_by_pid_opt(
     ensure_peer_executable_matches_current_by_pid(peer_pid, postfix)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[inline]
 pub(crate) fn ensure_peer_executable_matches_current_by_fd(
     fd: RawFd,
@@ -528,10 +622,10 @@ pub(crate) fn ensure_peer_executable_matches_current_by_fd(
     ensure_peer_executable_matches_current_by_pid(peer_pid, postfix)
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 const UNAUTHORIZED_IPC_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 pub(super) fn log_rejected_sync_client(error: anyhow::Error) {
     hbb_common::throttled_log!(
         UNAUTHORIZED_IPC_LOG_INTERVAL,
@@ -540,7 +634,7 @@ pub(super) fn log_rejected_sync_client(error: anyhow::Error) {
     );
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 #[inline]
 fn log_rejected_service_connection(postfix: &str, peer_uid: Option<u32>, active_uid: Option<u32>) {
     hbb_common::throttled_log!(
@@ -593,7 +687,7 @@ pub(crate) fn log_rejected_windows_ipc_connection(
     );
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 pub(crate) fn authorize_unix_main_ipc_connection(stream: &Connection) -> bool {
     let peer_uid = stream.peer_uid();
     let server_uid = unsafe { libc::geteuid() };
@@ -613,7 +707,7 @@ pub(crate) fn authorize_unix_main_ipc_connection(stream: &Connection) -> bool {
     false
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 pub(crate) fn authorize_service_scoped_ipc_connection(stream: &Connection, postfix: &str) -> bool {
     let peer_pid = stream.peer_pid();
     let (authorized, peer_uid, active_uid) = stream.service_authorization_status();
@@ -747,7 +841,7 @@ pub(crate) fn authorize_windows_portable_service_ipc_connection(
     true
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 impl<T> ConnectionTmpl<T>
 where
     T: AsyncRead + AsyncWrite + std::marker::Unpin + std::os::unix::io::AsRawFd,
@@ -933,7 +1027,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
     fn test_service_peer_uid_policy() {
         assert!(super::is_allowed_service_peer_uid(0, None));
         assert!(super::is_allowed_service_peer_uid(501, Some(501)));

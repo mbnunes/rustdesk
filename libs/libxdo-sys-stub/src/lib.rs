@@ -11,7 +11,10 @@ use hbb_common::{
 };
 use std::sync::OnceLock;
 
+#[cfg(target_os = "linux")]
 pub use hbb_common::x11::xlib::{Display, Screen, Window};
+#[cfg(target_os = "freebsd")]
+pub use base::platform::linux::x11::xlib::{Display, Screen, Window};
 
 #[repr(C)]
 pub struct xdo_t {
