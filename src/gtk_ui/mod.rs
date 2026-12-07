@@ -35,6 +35,8 @@ pub(crate) use file_transfer::open_file_transfer_window;
 pub(crate) use remote::RemoteWorkspace;
 pub(crate) use settings::{apply_theme_from_config, open_settings_window};
 
+const APP_ICON_PNG: &[u8] = include_bytes!("../../res/128x128.png");
+
 const APP_CSS: &str = r#"
 .rd-sidebar {
     background-color: @theme_base_color;
@@ -118,6 +120,33 @@ const APP_CSS: &str = r#"
 .rd-floating-bar label {
     color: #f0f2f5;
 }
+.rd-floating-bar button {
+    background-image: none;
+    background-color: transparent;
+    color: #f0f2f5;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
+    padding: 4px 7px;
+    min-width: 28px;
+    min-height: 26px;
+}
+.rd-floating-bar button:hover,
+.rd-floating-bar button:checked {
+    background-color: rgba(255, 255, 255, 0.16);
+}
+.rd-floating-bar button.rd-disconnect-btn:hover {
+    background-color: #d93025;
+    color: #ffffff;
+}
+.rd-unread-badge {
+    background-color: #1677ff;
+    color: #ffffff;
+    border-radius: 8px;
+    padding: 0px 5px;
+    font-size: 10px;
+    font-weight: 700;
+}
 .rd-quality-pill {
     background-color: rgba(255, 255, 255, 0.10);
     border-radius: 6px;
@@ -154,6 +183,29 @@ const APP_CSS: &str = r#"
     font-size: 14px;
 }
 "#;
+
+pub(crate) fn load_app_icon_pixbuf(size: Option<i32>) -> Option<gtk::gdk_pixbuf::Pixbuf> {
+    let loader = gtk::gdk_pixbuf::PixbufLoader::with_type("png").ok()?;
+    loader.write(APP_ICON_PNG).ok()?;
+    loader.close().ok()?;
+    let pixbuf = loader.pixbuf()?;
+    if let Some(px) = size {
+        pixbuf.scale_simple(px, px, gtk::gdk_pixbuf::InterpType::Bilinear)
+    } else {
+        Some(pixbuf)
+    }
+}
+
+pub(crate) fn install_app_icon_once() {
+    static ICON_ONCE: Once = Once::new();
+    ICON_ONCE.call_once(|| {
+        if let Some(pixbuf) = load_app_icon_pixbuf(None) {
+            gtk::Window::set_default_icon(&pixbuf);
+        } else {
+            log::warn!("Failed to decode embedded RustDesk window icon");
+        }
+    });
+}
 
 pub(crate) fn install_css_once() {
     static CSS_ONCE: Once = Once::new();
@@ -836,6 +888,7 @@ pub fn start(args: &mut [String]) {
     }
 
     install_css_once();
+    install_app_icon_once();
     apply_theme_from_config();
 
     if args.first().map(|s| s.as_str()) == Some("--cm") {

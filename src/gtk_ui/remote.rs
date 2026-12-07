@@ -28,7 +28,7 @@ struct ChatPanel {
     buffer: gtk::TextBuffer,
     text_view: gtk::TextView,
     unread: Rc<Cell<usize>>,
-    chat_btn: gtk::Button,
+    unread_badge: gtk::Label,
 }
 
 impl ChatPanel {
@@ -36,7 +36,7 @@ impl ChatPanel {
         parent: &gtk::Window,
         peer_id: &str,
         session: Session<GtkSessionHandler>,
-        chat_btn: gtk::Button,
+        unread_badge: gtk::Label,
     ) -> Rc<Self> {
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         window.set_title(&format!("{} - {}", tr("Chat"), format_id(peer_id)));
@@ -79,7 +79,7 @@ impl ChatPanel {
             buffer,
             text_view,
             unread: unread.clone(),
-            chat_btn: chat_btn.clone(),
+            unread_badge,
         });
 
         window.connect_delete_event(|win, _| {
@@ -119,7 +119,7 @@ impl ChatPanel {
             self.window.present();
         } else {
             self.unread.set(0);
-            self.chat_btn.set_label(&tr("Chat"));
+            self.unread_badge.hide();
             self.window.show_all();
             self.window.present();
         }
@@ -137,13 +137,31 @@ impl ChatPanel {
         if is_incoming && !self.window.is_visible() {
             let n = self.unread.get() + 1;
             self.unread.set(n);
-            self.chat_btn.set_label(&format!("{} ({n})", tr("Chat")));
+            self.unread_badge.set_text(&n.to_string());
+            self.unread_badge.show();
         }
     }
 
     fn destroy(&self) {
         self.window.close();
     }
+}
+
+fn make_toolbar_icon_button(icon_name: &str, tooltip: &str) -> gtk::Button {
+    let btn = gtk::Button::new();
+    let img = gtk::Image::from_icon_name(Some(icon_name), gtk::IconSize::Button);
+    btn.set_image(Some(&img));
+    btn.set_always_show_image(true);
+    btn.set_tooltip_text(Some(tooltip));
+    btn
+}
+
+fn make_toolbar_menu_icon_button(icon_name: &str, tooltip: &str) -> gtk::MenuButton {
+    let btn = gtk::MenuButton::new();
+    let img = gtk::Image::from_icon_name(Some(icon_name), gtk::IconSize::Button);
+    btn.set_image(Some(&img));
+    btn.set_tooltip_text(Some(tooltip));
+    btn
 }
 
 fn make_menu_section_label(text: &str) -> gtk::Label {
@@ -278,15 +296,23 @@ impl RemoteWorkspace {
         revealer.set_transition_duration(180);
         revealer.set_reveal_child(true);
 
-        let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         toolbar.style_context().add_class("rd-floating-bar");
 
-        let status_label = gtk::Label::new(Some(&format!("{} {}", tr("Connecting"), format_id(&peer_id))));
+        let status_label = gtk::Label::new(Some(&format_id(&peer_id)));
         status_label.set_margin_end(4);
+        status_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        status_label.set_max_width_chars(22);
         toolbar.pack_start(&status_label, false, false, 0);
 
+        // Fixed-width quality pill prevents the floating bar from jittering as FPS/ms changes.
         let quality_label = gtk::Label::new(None);
         quality_label.set_no_show_all(true);
+        quality_label.set_width_chars(26);
+        quality_label.set_max_width_chars(26);
+        quality_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        quality_label.set_xalign(0.5);
+        quality_label.set_size_request(210, -1);
         quality_label.style_context().add_class("rd-quality-pill");
         toolbar.pack_start(&quality_label, false, false, 0);
 
@@ -295,9 +321,16 @@ impl RemoteWorkspace {
         rec_badge.style_context().add_class("rd-rec-badge");
         toolbar.pack_start(&rec_badge, false, false, 0);
 
+        toolbar.pack_start(
+            &gtk::Separator::new(gtk::Orientation::Vertical),
+            false,
+            false,
+            2,
+        );
+
         // Menu 1: Display / Quality / Codec
-        let display_menu_btn = gtk::MenuButton::new();
-        display_menu_btn.set_label(&tr("Display"));
+        let display_menu_btn =
+            make_toolbar_menu_icon_button("video-display-symbolic", &tr("Display"));
         let display_popover = gtk::Popover::new(Some(&display_menu_btn));
         let display_pop_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
         display_pop_box.set_margin_top(8);
@@ -309,8 +342,8 @@ impl RemoteWorkspace {
         toolbar.pack_start(&display_menu_btn, false, false, 0);
 
         // Menu 2: Actions
-        let actions_menu_btn = gtk::MenuButton::new();
-        actions_menu_btn.set_label(&tr("Actions"));
+        let actions_menu_btn =
+            make_toolbar_menu_icon_button("emblem-system-symbolic", &tr("Actions"));
         let actions_popover = gtk::Popover::new(Some(&actions_menu_btn));
         let actions_pop_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
         actions_pop_box.set_margin_top(8);
@@ -322,8 +355,8 @@ impl RemoteWorkspace {
         toolbar.pack_start(&actions_menu_btn, false, false, 0);
 
         // Menu 3: Input / Audio / Clipboard
-        let input_menu_btn = gtk::MenuButton::new();
-        input_menu_btn.set_label(&tr("Keyboard"));
+        let input_menu_btn =
+            make_toolbar_menu_icon_button("input-keyboard-symbolic", &tr("Keyboard"));
         let input_popover = gtk::Popover::new(Some(&input_menu_btn));
         let input_pop_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
         input_pop_box.set_margin_top(8);
@@ -334,16 +367,29 @@ impl RemoteWorkspace {
         input_menu_btn.set_popover(Some(&input_popover));
         toolbar.pack_start(&input_menu_btn, false, false, 0);
 
-        let chat_btn = gtk::Button::with_label(&tr("Chat"));
+        // Chat icon button with optional unread badge
+        let chat_btn = gtk::Button::new();
+        chat_btn.set_tooltip_text(Some(&tr("Chat")));
+        let chat_btn_box = gtk::Box::new(gtk::Orientation::Horizontal, 3);
+        let chat_icon =
+            gtk::Image::from_icon_name(Some("chat-message-new-symbolic"), gtk::IconSize::Button);
+        let chat_unread_badge = gtk::Label::new(None);
+        chat_unread_badge.set_no_show_all(true);
+        chat_unread_badge.style_context().add_class("rd-unread-badge");
+        chat_btn_box.pack_start(&chat_icon, false, false, 0);
+        chat_btn_box.pack_start(&chat_unread_badge, false, false, 0);
+        chat_btn.add(&chat_btn_box);
         toolbar.pack_start(&chat_btn, false, false, 0);
 
-        let files_btn = gtk::Button::with_label(&tr("Transfer file"));
+        let files_btn = make_toolbar_icon_button("folder-symbolic", &tr("Transfer file"));
         toolbar.pack_start(&files_btn, false, false, 0);
 
-        let fs_btn = gtk::Button::with_label(&tr("Fullscreen"));
+        let fs_btn = make_toolbar_icon_button("view-fullscreen-symbolic", &tr("Fullscreen"));
         toolbar.pack_start(&fs_btn, false, false, 0);
 
-        let disconnect_btn = gtk::Button::with_label(&tr("Disconnect"));
+        let disconnect_btn =
+            make_toolbar_icon_button("window-close-symbolic", &tr("Disconnect"));
+        disconnect_btn.style_context().add_class("rd-disconnect-btn");
         toolbar.pack_start(&disconnect_btn, false, false, 0);
 
         revealer.add(&toolbar);
@@ -394,7 +440,7 @@ impl RemoteWorkspace {
         let current_display = Rc::new(Cell::new(0i32));
         let last_password = Rc::new(RefCell::new(password));
         let active_dialog = Rc::new(RefCell::new(Option::<gtk::Dialog>::None));
-        let chat_panel = ChatPanel::new(&window, &peer_id, session.clone(), chat_btn.clone());
+        let chat_panel = ChatPanel::new(&window, &peer_id, session.clone(), chat_unread_badge);
 
         // ===== TAB HEADER =====
         let tab_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -797,11 +843,21 @@ impl RemoteWorkspace {
                 if fs.get() {
                     win.unfullscreen();
                     fs.set(false);
-                    btn.set_label(&tr("Fullscreen"));
+                    let img = gtk::Image::from_icon_name(
+                        Some("view-fullscreen-symbolic"),
+                        gtk::IconSize::Button,
+                    );
+                    btn.set_image(Some(&img));
+                    btn.set_tooltip_text(Some(&tr("Fullscreen")));
                 } else {
                     win.fullscreen();
                     fs.set(true);
-                    btn.set_label(&tr("Exit Fullscreen"));
+                    let img = gtk::Image::from_icon_name(
+                        Some("view-restore-symbolic"),
+                        gtk::IconSize::Button,
+                    );
+                    btn.set_image(Some(&img));
+                    btn.set_tooltip_text(Some(&tr("Exit Fullscreen")));
                 }
                 area.grab_focus();
             });

@@ -8,7 +8,8 @@ use gtk::{
 use hbb_common::config::{Config, PeerConfig};
 
 use super::{
-    format_id, open_file_transfer_window, open_settings_window, tr, RemoteWorkspace,
+    format_id, load_app_icon_pixbuf, open_file_transfer_window, open_settings_window, tr,
+    RemoteWorkspace,
 };
 use crate::ui_interface;
 
@@ -151,8 +152,12 @@ pub(crate) fn open_main_window(open_windows: Rc<Cell<usize>>, workspace: RemoteW
     sidebar.set_size_request(280, -1);
     sidebar.style_context().add_class("rd-sidebar");
 
-    // Top bar inside sidebar: App Name + Settings button
-    let brand_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    // Top bar inside sidebar: App Logo + Name + Settings button
+    let brand_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    if let Some(logo) = load_app_icon_pixbuf(Some(26)) {
+        let img = gtk::Image::from_pixbuf(Some(&logo));
+        brand_row.pack_start(&img, false, false, 0);
+    }
     let brand_lbl = gtk::Label::new(Some(&crate::get_app_name()));
     brand_lbl.set_halign(gtk::Align::Start);
     brand_lbl.style_context().add_class("rd-title");
