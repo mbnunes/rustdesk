@@ -5,12 +5,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use base::config::keys::OPTION_ENABLE_PERM_CHANGE_IN_ACCEPT_WINDOW;
 use gtk::{
     glib::{self, Propagation},
     prelude::*,
 };
+use hbb_common::config::option2bool;
 
-use super::{format_id, settings::apply_theme_from_config, tr};
+use super::{append_bounded_chat_line, format_id, settings::apply_theme_from_config, tr};
 use crate::ui_cm_interface::{self, Client, ConnectionManager, InvokeUiCM};
 
 #[derive(Clone)]
@@ -126,14 +128,7 @@ struct CmTabWidgets {
 }
 
 fn append_chat_line(buf: &gtk::TextBuffer, view: &gtk::TextView, sender: &str, text: &str) {
-    let mut end = buf.end_iter();
-    if buf.char_count() > 0 {
-        buf.insert(&mut end, "\n");
-    }
-    buf.insert(&mut end, &format!("{sender}: {text}"));
-    if let Some(mark) = buf.create_mark(None, &buf.end_iter(), false) {
-        view.scroll_to_mark(&mark, 0.0, false, 0.0, 1.0);
-    }
+    append_bounded_chat_line(buf, view, sender, text);
 }
 
 fn build_cm_tab(info: &CmClientInfo) -> (gtk::Box, CmTabWidgets) {
@@ -226,9 +221,14 @@ fn build_cm_tab(info: &CmClientInfo) -> (gtk::Box, CmTabWidgets) {
         ("recording", "Enable recording session", info.recording),
         ("block_input", "Enable blocking user input", info.block_input),
     ];
+    let allow_perm_change = option2bool(
+        OPTION_ENABLE_PERM_CHANGE_IN_ACCEPT_WINDOW,
+        &crate::get_builtin_option(OPTION_ENABLE_PERM_CHANGE_IN_ACCEPT_WINDOW),
+    );
     for (idx, (perm_name, label_key, initial)) in perms.iter().enumerate() {
         let chk = gtk::CheckButton::with_label(&tr(label_key));
         chk.set_active(*initial);
+        chk.set_sensitive(allow_perm_change);
         let perm = (*perm_name).to_owned();
         chk.connect_toggled(move |b| {
             ui_cm_interface::switch_permission(id, perm.clone(), b.is_active());

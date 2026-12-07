@@ -94,8 +94,8 @@ if [ "${DO_BUILD}" -eq 1 ] || [ ! -x "${BIN_SRC}" ]; then
     )
 fi
 
-if [ ! -x "${BIN_SRC}" ]; then
-    echo "Release binary not found at ${BIN_SRC}" >&2
+if [ ! -f "${BIN_SRC}" ] || [ -L "${BIN_SRC}" ] || [ ! -x "${BIN_SRC}" ]; then
+    echo "Release binary not found (or invalid symlink) at ${BIN_SRC}" >&2
     exit 1
 fi
 

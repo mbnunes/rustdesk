@@ -15,9 +15,20 @@ use hbb_common::rendezvous_proto::ConnType;
 use super::{
     format_id, is_non_blocking_status_msgtype, replace_active_dialog, show_2fa_dialog_async,
     show_error_dialog_async, show_insecure_connection_dialog_async, show_password_dialog_async, tr,
-    GtkSessionHandler, UiEvent,
+    zeroize_secret, GtkSessionHandler, UiEvent,
 };
 use crate::{client::FileManager, ui_session_interface::Session};
+
+/// Defense-in-depth validator ensuring an entry name from a remote listing or user folder name
+/// stays strictly within the target directory (rejects `.`, `..`, path separators, and NUL).
+pub(crate) fn is_safe_entry_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
+}
 
 pub(crate) fn format_size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
@@ -378,7 +389,7 @@ pub(crate) fn open_file_transfer_window(
         let dir_ref = local_dir.clone();
         local_view.connect_row_activated(move |view, _, _| {
             if let Some((name, is_dir)) = selected_tree_item(view) {
-                if is_dir {
+                if is_dir && is_safe_entry_name(&name) {
                     let next = PathBuf::from(dir_ref.borrow().as_str()).join(name);
                     f(next.to_string_lossy().into_owned());
                 }
@@ -483,6 +494,10 @@ pub(crate) fn open_file_transfer_window(
             let Some((name, _)) = selected_tree_item(&rview) else {
                 return;
             };
+            if !is_safe_entry_name(&name) {
+                t_lbl.set_text(&format!("{}: unsafe file name rejected", tr("Error")));
+                return;
+            }
             let src = join_remote_path(&rdir.borrow(), &name, is_win.get());
             let dst = PathBuf::from(ldir.borrow().as_str())
                 .join(&name)
@@ -544,9 +559,11 @@ pub(crate) fn open_file_transfer_window(
             dlg.connect_response(move |d, resp| {
                 if resp == gtk::ResponseType::Ok {
                     let name = entry_ref.text().trim().to_owned();
-                    if !name.is_empty() {
+                    if !is_safe_entry_name(&name) {
+                        t_lbl2.set_text(&format!("{}: invalid folder name", tr("Error")));
+                    } else {
                         let full = PathBuf::from(ldir2.borrow().as_str()).join(name);
-                        match std::fs::create_dir_all(&full) {
+                        match std::fs::create_dir(&full) {
                             Ok(()) => lf2(ldir2.borrow().clone()),
                             Err(err) => t_lbl2.set_text(&format!("{}: {err}", tr("Error"))),
                         }
@@ -616,6 +633,10 @@ pub(crate) fn open_file_transfer_window(
             let Some((name, is_dir)) = selected_tree_item(&lview) else {
                 return;
             };
+            if !is_safe_entry_name(&name) {
+                t_lbl.set_text(&format!("{}: invalid item name", tr("Error")));
+                return;
+            }
             let full = PathBuf::from(ldir.borrow().as_str()).join(&name);
             let dlg = gtk::Dialog::with_buttons(
                 Some(&tr("Delete")),
@@ -638,7 +659,11 @@ pub(crate) fn open_file_transfer_window(
             let t_lbl2 = t_lbl.clone();
             dlg.connect_response(move |d, resp| {
                 if resp == gtk::ResponseType::Ok {
-                    let res = if is_dir {
+                    // Never follow symlinks into remove_dir_all; unlink symlinks directly.
+                    let is_symlink = std::fs::symlink_metadata(&full)
+                        .map(|m| m.file_type().is_symlink())
+                        .unwrap_or(false);
+                    let res = if is_dir && !is_symlink {
                         std::fs::remove_dir_all(&full)
                     } else {
                         std::fs::remove_file(&full)
@@ -812,7 +837,9 @@ pub(crate) fn open_file_transfer_window(
                     let remember = gtk::CheckButton::with_label(&tr("Do this for all conflicts"));
                     c.pack_start(&lbl, false, false, 0);
                     c.pack_start(&remember, false, false, 0);
+                    replace_active_dialog(&act_dlg, Some(dlg.clone()));
                     let s2 = s.clone();
+                    let act_ref = act_dlg.clone();
                     dlg.connect_response(move |d, resp| {
                         s2.set_confirm_override_file(
                             id,
@@ -821,6 +848,7 @@ pub(crate) fn open_file_transfer_window(
                             remember.is_active(),
                             is_upload,
                         );
+                        act_ref.borrow_mut().take();
                         d.close();
                     });
                     dlg.show_all();
@@ -843,13 +871,16 @@ pub(crate) fn open_file_transfer_window(
                     let lbl = gtk::Label::new(Some(&format!("{}\n{name}", tr("Delete"))));
                     lbl.set_line_wrap(true);
                     c.pack_start(&lbl, false, false, 0);
+                    replace_active_dialog(&act_dlg, Some(dlg.clone()));
                     let s2 = s.clone();
+                    let act_ref = act_dlg.clone();
                     dlg.connect_response(move |d, resp| {
                         if resp == gtk::ResponseType::Ok {
                             s2.confirm_delete_files(id, file_num);
                         } else {
                             s2.cancel_job(id);
                         }
+                        act_ref.borrow_mut().take();
                         d.close();
                     });
                     dlg.show_all();
@@ -916,8 +947,10 @@ pub(crate) fn open_file_transfer_window(
         let s = session.clone();
         let count = open_windows.clone();
         let act_dlg = active_dialog.clone();
+        let pw_ref = last_password.clone();
         window.connect_delete_event(move |_, _| {
             replace_active_dialog(&act_dlg, None);
+            zeroize_secret(&mut pw_ref.borrow_mut());
             s.close();
             let remaining = count.get().saturating_sub(1);
             count.set(remaining);

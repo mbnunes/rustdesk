@@ -1236,12 +1236,6 @@ fn set_x11_env(desktop: &Desktop) {
 fn stop_rustdesk_servers() {
     use hbb_common::libc::{kill, pid_t, SIGKILL};
     let app_name = crate::get_app_name().to_lowercase();
-    let Ok(re) = Regex::new(&format!(
-        "{} +--server",
-        hbb_common::regex::escape(&app_name)
-    )) else {
-        return;
-    };
     let self_pid = std::process::id();
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return;
@@ -1254,14 +1248,25 @@ fn stop_rustdesk_servers() {
         else {
             continue;
         };
-        if pid == self_pid || pid <= 1 {
+        if pid == self_pid || pid <= 1 || pid > pid_t::MAX as u32 {
             continue;
         }
         let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
             continue;
         };
-        let cmdline_str = String::from_utf8_lossy(&cmdline).replace('\0', " ");
-        if re.is_match(&cmdline_str) {
+        let mut args = cmdline.split(|&b| b == 0).filter(|s| !s.is_empty());
+        let Some(argv0) = args.next() else {
+            continue;
+        };
+        let argv0_str = String::from_utf8_lossy(argv0).to_lowercase();
+        let argv0_name = Path::new(&argv0_str)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if argv0_name != app_name {
+            continue;
+        }
+        if args.any(|a| a == b"--server") {
             unsafe {
                 kill(pid as pid_t, SIGKILL);
             }
@@ -1816,11 +1821,19 @@ fn resolve_xdg_runtime_dir(uid: &str, username: &str) -> String {
         return default_dir;
     }
     if let Some(dir) = get_consolekit_session_runtime_dir(uid) {
-        if Path::new(&dir).is_dir() {
+        if dir.starts_with('/')
+            && !dir.contains('\0')
+            && !dir.contains("..")
+            && Path::new(&dir).is_dir()
+        {
             return dir;
         }
     }
-    if !username.is_empty() {
+    if !username.is_empty()
+        && !username.contains('/')
+        && !username.contains("..")
+        && !username.contains('\0')
+    {
         let bsd_xdg = format!("/var/run/xdg/{username}");
         if Path::new(&bsd_xdg).is_dir() {
             return bsd_xdg;
@@ -3341,7 +3354,12 @@ fn switch_service(stop: bool) -> String {
 }
 
 fn has_rc_d_service(app_name: &str) -> bool {
-    has_cmd("service") && Path::new(&format!("/usr/local/etc/rc.d/{app_name}")).exists()
+    !app_name.is_empty()
+        && app_name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && has_cmd("service")
+        && Path::new(&format!("/usr/local/etc/rc.d/{app_name}")).exists()
 }
 
 pub fn uninstall_service(show_new_window: bool, _: bool) -> bool {

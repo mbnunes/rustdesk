@@ -225,6 +225,75 @@ pub(crate) fn install_css_once() {
     });
 }
 
+const MAX_FRAME_DIM: usize = 16_384;
+const MAX_CHAT_MSG_BYTES: usize = 8 * 1024;
+const MAX_CHAT_LINES: i32 = 500;
+
+pub(crate) fn validate_frame_layout(
+    w: usize,
+    h: usize,
+    raw_len: usize,
+) -> Option<(usize, usize, usize)> {
+    if w == 0 || h == 0 || w > MAX_FRAME_DIM || h > MAX_FRAME_DIM || raw_len == 0 {
+        return None;
+    }
+    let dst_stride = w.checked_mul(4)?;
+    if dst_stride > i32::MAX as usize {
+        return None;
+    }
+    let total_bytes = dst_stride.checked_mul(h)?;
+    let src_stride = raw_len / h;
+    if src_stride < dst_stride || src_stride.checked_mul(h)? > raw_len {
+        return None;
+    }
+    Some((src_stride, dst_stride, total_bytes))
+}
+
+pub(crate) fn zeroize_secret(secret: &mut Option<String>) {
+    if let Some(mut s) = secret.take() {
+        // Overwrite UTF-8 bytes with ASCII NUL before dropping the allocation.
+        unsafe {
+            for b in s.as_bytes_mut() {
+                std::ptr::write_volatile(b, 0);
+            }
+        }
+    }
+}
+
+pub(crate) fn append_bounded_chat_line(
+    buf: &gtk::TextBuffer,
+    view: &gtk::TextView,
+    sender: &str,
+    text: &str,
+) {
+    let clipped = if text.len() > MAX_CHAT_MSG_BYTES {
+        let mut cut = MAX_CHAT_MSG_BYTES;
+        while cut > 0 && !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        format!("{}...", &text[..cut])
+    } else {
+        text.to_owned()
+    };
+
+    let mut end = buf.end_iter();
+    if buf.char_count() > 0 {
+        buf.insert(&mut end, "\n");
+    }
+    buf.insert(&mut end, &format!("{sender}: {clipped}"));
+
+    let overflow = buf.line_count() - MAX_CHAT_LINES;
+    if overflow > 0 {
+        let mut start = buf.start_iter();
+        let mut cut_iter = buf.iter_at_line(overflow);
+        buf.delete(&mut start, &mut cut_iter);
+    }
+
+    if let Some(mark) = buf.create_mark(None, &buf.end_iter(), false) {
+        view.scroll_to_mark(&mark, 0.0, false, 0.0, 1.0);
+    }
+}
+
 pub(crate) fn tr(key: &str) -> String {
     lang::translate(key.to_owned())
 }
@@ -511,18 +580,15 @@ impl InvokeUiSession for GtkSessionHandler {
     fn on_rgba(&self, _display: usize, rgba: &mut scrap::ImageRgb) {
         let w = rgba.w;
         let h = rgba.h;
-        if w == 0 || h == 0 || rgba.raw.is_empty() {
+        let Some((src_stride, dst_stride, total_bytes)) =
+            validate_frame_layout(w, h, rgba.raw.len())
+        else {
             return;
-        }
-        let dst_stride = w * 4;
-        let src_stride = rgba.raw.len() / h;
-        if src_stride < dst_stride {
-            return;
-        }
+        };
         let bgra = if src_stride == dst_stride {
-            rgba.raw[..dst_stride * h].to_vec()
+            rgba.raw[..total_bytes].to_vec()
         } else {
-            let mut out = Vec::with_capacity(dst_stride * h);
+            let mut out = Vec::with_capacity(total_bytes);
             for y in 0..h {
                 let start = y * src_stride;
                 out.extend_from_slice(&rgba.raw[start..start + dst_stride]);
@@ -914,7 +980,12 @@ pub fn start(args: &mut [String]) {
 mod tests {
     use hbb_common::config::option2bool;
 
-    use super::{cm::session_kind_label, file_transfer::*, settings::bool_to_option, *};
+    use super::{
+        cm::session_kind_label,
+        file_transfer::*,
+        settings::{bool_to_option, is_valid_port_input},
+        *,
+    };
 
     #[test]
     fn test_viewport_map_point_aspect_fit_and_offset() {
@@ -1001,5 +1072,29 @@ mod tests {
         }
         assert!(!session_kind_label(false, false, false, "").is_empty());
         assert!(session_kind_label(false, false, false, "8080").contains("8080"));
+
+        assert!(is_valid_port_input(""));
+        assert!(is_valid_port_input("21118"));
+        assert!(!is_valid_port_input("0"));
+        assert!(!is_valid_port_input("70000"));
+        assert!(!is_valid_port_input("abc"));
+    }
+
+    #[test]
+    fn test_security_validators_path_and_frame_bounds() {
+        assert!(is_safe_entry_name("report.pdf"));
+        assert!(is_safe_entry_name(".hidden"));
+        assert!(!is_safe_entry_name(""));
+        assert!(!is_safe_entry_name("."));
+        assert!(!is_safe_entry_name(".."));
+        assert!(!is_safe_entry_name("../.bashrc"));
+        assert!(!is_safe_entry_name("/etc/passwd"));
+        assert!(!is_safe_entry_name("dir\\file"));
+        assert!(!is_safe_entry_name("bad\0name"));
+
+        assert_eq!(validate_frame_layout(1920, 1080, 1920 * 1080 * 4), Some((7680, 7680, 1920 * 1080 * 4)));
+        assert_eq!(validate_frame_layout(0, 1080, 100), None);
+        assert_eq!(validate_frame_layout(16_385, 100, 16_385 * 100 * 4), None);
+        assert_eq!(validate_frame_layout(usize::MAX, 4, 16), None);
     }
 }

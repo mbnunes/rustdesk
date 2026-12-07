@@ -31,7 +31,7 @@ rustdesk_prestart()
 
 rustdesk_poststop()
 {
-	/bin/pkill -f "rustdesk --" 2>/dev/null || true
+	/bin/pkill -f "^${rustdesk_bin} --" 2>/dev/null || true
 }
 
 run_rc_command "$1"

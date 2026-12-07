@@ -1179,11 +1179,11 @@ async fn handle(data: Data, stream: &mut Connection) {
             let (config, config2) = *configs;
             let _chk = CheckIfRestart::new();
             if let Err(error) = crate::trusted_devices::config::update(move || {
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
                 {
                     crate::trusted_devices::config::sync_config(config, config2)
                 }
-                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
                 {
                     crate::trusted_devices::config::set_config(config)
                         .and_then(|_| crate::trusted_devices::config::set_config2(config2))
@@ -1201,7 +1201,12 @@ async fn handle(data: Data, stream: &mut Connection) {
             allow_err!(stream.send(&Data::SyncConfig(None)).await);
         }
         Data::SyncConfig(None) => {
-            #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "linux",
+                target_os = "freebsd",
+                target_os = "macos"
+            ))]
             let config2 = match crate::trusted_devices::config::update(Config2::get_for_sync).await
             {
                 Ok(config2) => config2,
@@ -1214,7 +1219,12 @@ async fn handle(data: Data, stream: &mut Connection) {
                     return;
                 }
             };
-            #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+            #[cfg(not(any(
+                target_os = "windows",
+                target_os = "linux",
+                target_os = "freebsd",
+                target_os = "macos"
+            )))]
             let config2 = Config2::get();
             let mut config2 = config2;
             remove_preserved_keys(&mut config2.options);

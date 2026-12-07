@@ -284,7 +284,8 @@ fn peer_pid_from_fd(fd: RawFd) -> Option<u32> {
             tail: XucredTail,
         }
         let mut cred: FreeBsdXucred = unsafe { std::mem::zeroed() };
-        let mut len = std::mem::size_of::<FreeBsdXucred>() as libc::socklen_t;
+        let expected_len = std::mem::size_of::<FreeBsdXucred>() as libc::socklen_t;
+        let mut len = expected_len;
         let rc = unsafe {
             libc::getsockopt(
                 fd,
@@ -294,8 +295,9 @@ fn peer_pid_from_fd(fd: RawFd) -> Option<u32> {
                 &mut len,
             )
         };
+        const XUCRED_VERSION: libc::c_uint = 0;
         let pid = unsafe { cred.tail.cr_pid };
-        if rc == 0 && pid > 0 {
+        if rc == 0 && len == expected_len && cred.cr_version == XUCRED_VERSION && pid > 0 {
             Some(pid as u32)
         } else {
             None
@@ -382,6 +384,12 @@ fn peer_exe_canonical_path_by_pid(peer_pid: u32) -> ResultType<PathBuf> {
 #[cfg(target_os = "freebsd")]
 #[inline]
 fn peer_exe_canonical_path_by_pid(peer_pid: u32) -> ResultType<PathBuf> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    const MAX_PROC_PATH_LEN: usize = 64 * 1024;
+    if peer_pid == 0 || peer_pid > libc::pid_t::MAX as u32 {
+        bail!("Invalid peer pid {}", peer_pid);
+    }
     let mib = [
         libc::CTL_KERN,
         libc::KERN_PROC,
@@ -399,8 +407,11 @@ fn peer_exe_canonical_path_by_pid(peer_pid: u32) -> ResultType<PathBuf> {
             0,
         )
     };
-    if rc != 0 || len == 0 {
-        bail!("Failed to query peer process path length from pid {}", peer_pid);
+    if rc != 0 || len == 0 || len > MAX_PROC_PATH_LEN {
+        bail!(
+            "Failed to query peer process path length from pid {}",
+            peer_pid
+        );
     }
     let mut buffer = vec![0u8; len];
     let rc = unsafe {
@@ -416,8 +427,9 @@ fn peer_exe_canonical_path_by_pid(peer_pid: u32) -> ResultType<PathBuf> {
     if rc != 0 || len == 0 {
         bail!("Failed to query peer process path from pid {}", peer_pid);
     }
-    let end = buffer.iter().position(|&b| b == 0).unwrap_or(len);
-    let peer_exe = PathBuf::from(String::from_utf8_lossy(&buffer[..end]).into_owned());
+    let slice = &buffer[..len.min(buffer.len())];
+    let end = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
+    let peer_exe = PathBuf::from(OsStr::from_bytes(&slice[..end]));
     fs::canonicalize(&peer_exe).map_err(|err| {
         anyhow::anyhow!(
             "Failed to canonicalize peer executable path '{}': {}",

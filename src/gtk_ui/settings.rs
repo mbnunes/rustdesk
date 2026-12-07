@@ -5,6 +5,11 @@ use hbb_common::config::{option2bool, UserDefaultConfig};
 use super::tr;
 use crate::{lang, ui_interface};
 
+pub(crate) fn is_valid_port_input(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.is_empty() || matches!(trimmed.parse::<u16>(), Ok(p) if p > 0)
+}
+
 pub(crate) fn bool_to_option(key: &str, active: bool) -> String {
     if key.starts_with("enable-") {
         if active {
@@ -380,8 +385,10 @@ fn build_security_tab(parent: &gtk::Window) -> gtk::ScrolledWindow {
     {
         let st = tfa_status.clone();
         tfa_clear_btn.connect_clicked(move |_| {
-            ui_interface::set_option("2fa".to_owned(), String::new());
-            st.set_text(&format!("2FA: {}", tr("Disabled")));
+            match ui_interface::set_auth_option("2fa".to_owned(), String::new()) {
+                Ok(()) => st.set_text(&format!("2FA: {}", tr("Disabled"))),
+                Err(_) => st.set_text(&format!("2FA: {}", tr("Failed"))),
+            }
         });
     }
     tfa_row.pack_start(&tfa_status, true, true, 0);
@@ -518,19 +525,25 @@ fn build_network_tab() -> gtk::ScrolledWindow {
     let port_entry = gtk::Entry::new();
     port_entry.set_placeholder_text(Some("21118"));
     port_entry.set_text(&ui_interface::get_option(keys::OPTION_DIRECT_ACCESS_PORT));
+    let port_status = gtk::Label::new(None);
     let port_save = gtk::Button::with_label(&tr("Apply"));
     {
         let e = port_entry.clone();
+        let st = port_status.clone();
         port_save.connect_clicked(move |_| {
-            ui_interface::set_option(
-                keys::OPTION_DIRECT_ACCESS_PORT.to_owned(),
-                e.text().trim().to_owned(),
-            );
+            let val = e.text().trim().to_owned();
+            if is_valid_port_input(&val) {
+                ui_interface::set_option(keys::OPTION_DIRECT_ACCESS_PORT.to_owned(), val);
+                st.set_text(&tr("Successful"));
+            } else {
+                st.set_text(&format!("{} (1-65535)", tr("Error")));
+            }
         });
     }
     port_row.pack_start(&port_lbl, false, false, 0);
     port_row.pack_start(&port_entry, true, true, 0);
     port_row.pack_start(&port_save, false, false, 0);
+    port_row.pack_start(&port_status, false, false, 0);
     vbox.pack_start(&port_row, false, false, 0);
 
     add_option_checkbox(&vbox, "force-always-relay", "Always connect via relay");

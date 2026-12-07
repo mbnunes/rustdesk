@@ -13,10 +13,10 @@ use gtk::{
 use hbb_common::{rendezvous_proto::ConnType, SessionID};
 
 use super::{
-    format_id, is_non_blocking_status_msgtype, lock_modes_from_state, modifiers_from_state,
-    open_file_transfer_window, replace_active_dialog, show_2fa_dialog_async,
-    show_error_dialog_async, show_insecure_connection_dialog_async, show_password_dialog_async, tr,
-    GtkSessionHandler, UiEvent, Viewport, gtk_button_to_mask,
+    append_bounded_chat_line, format_id, gtk_button_to_mask, is_non_blocking_status_msgtype,
+    lock_modes_from_state, modifiers_from_state, open_file_transfer_window, replace_active_dialog,
+    show_2fa_dialog_async, show_error_dialog_async, show_insecure_connection_dialog_async,
+    show_password_dialog_async, tr, zeroize_secret, GtkSessionHandler, UiEvent, Viewport,
 };
 use crate::{
     common::input::{MOUSE_TYPE_DOWN, MOUSE_TYPE_MOVE, MOUSE_TYPE_UP, MOUSE_TYPE_WHEEL},
@@ -126,14 +126,7 @@ impl ChatPanel {
     }
 
     fn append_line(&self, sender: &str, text: &str, is_incoming: bool) {
-        let mut end = self.buffer.end_iter();
-        if self.buffer.char_count() > 0 {
-            self.buffer.insert(&mut end, "\n");
-        }
-        self.buffer.insert(&mut end, &format!("{sender}: {text}"));
-        if let Some(mark) = self.buffer.create_mark(None, &self.buffer.end_iter(), false) {
-            self.text_view.scroll_to_mark(&mark, 0.0, false, 0.0, 1.0);
-        }
+        append_bounded_chat_line(&self.buffer, &self.text_view, sender, text);
         if is_incoming && !self.window.is_visible() {
             let n = self.unread.get() + 1;
             self.unread.set(n);
@@ -462,8 +455,10 @@ impl RemoteWorkspace {
             let s = session.clone();
             let act_dlg = active_dialog.clone();
             let cp = chat_panel.clone();
+            let pw_ref = last_password.clone();
             Rc::new(move || {
                 replace_active_dialog(&act_dlg, None);
+                zeroize_secret(&mut pw_ref.borrow_mut());
                 cp.destroy();
                 s.close();
             })
@@ -1118,7 +1113,7 @@ impl RemoteWorkspace {
                                 false,
                                 0,
                             );
-                            for (i, d) in displays.iter().enumerate() {
+                            for (i, d) in displays.iter().take(32).enumerate() {
                                 let btn = make_menu_button_item(&format!(
                                     "{} {} ({}x{})",
                                     tr("Display"),

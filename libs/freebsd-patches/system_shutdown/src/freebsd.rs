@@ -15,19 +15,19 @@ fn run_cmd(cmd: &str, args: &[&str]) -> ShutdownResult {
 }
 
 pub fn shutdown() -> ShutdownResult {
-    run_cmd("shutdown", &["-p", "now"])
+    run_cmd("/sbin/shutdown", &["-p", "now"])
 }
 
 pub fn force_shutdown() -> ShutdownResult {
-    run_cmd("poweroff", &[])
+    run_cmd("/sbin/poweroff", &[])
 }
 
 pub fn reboot() -> ShutdownResult {
-    run_cmd("shutdown", &["-r", "now"])
+    run_cmd("/sbin/shutdown", &["-r", "now"])
 }
 
 pub fn force_reboot() -> ShutdownResult {
-    run_cmd("reboot", &[])
+    run_cmd("/sbin/reboot", &[])
 }
 
 pub fn logout() -> ShutdownResult {
@@ -39,7 +39,7 @@ pub fn force_logout() -> ShutdownResult {
 }
 
 pub fn sleep() -> ShutdownResult {
-    run_cmd("acpiconf", &["-s", "3"])
+    run_cmd("/usr/sbin/acpiconf", &["-s", "3"])
 }
 
 pub fn hibernate() -> ShutdownResult {
