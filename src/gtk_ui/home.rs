@@ -8,7 +8,7 @@ use gtk::{
 use hbb_common::config::{Config, PeerConfig};
 
 use super::{
-    format_id, open_file_transfer_window, show_network_dialog, tr, RemoteWorkspace,
+    format_id, open_file_transfer_window, open_settings_window, tr, RemoteWorkspace,
 };
 use crate::ui_interface;
 
@@ -151,15 +151,15 @@ pub(crate) fn open_main_window(open_windows: Rc<Cell<usize>>, workspace: RemoteW
     sidebar.set_size_request(280, -1);
     sidebar.style_context().add_class("rd-sidebar");
 
-    // Top bar inside sidebar: App Name + Settings/Network button
+    // Top bar inside sidebar: App Name + Settings button
     let brand_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let brand_lbl = gtk::Label::new(Some(&crate::get_app_name()));
     brand_lbl.set_halign(gtk::Align::Start);
     brand_lbl.style_context().add_class("rd-title");
-    let net_btn = gtk::Button::with_label(&tr("ID/Relay Server"));
-    net_btn.set_tooltip_text(Some(&tr("ID/Relay Server")));
+    let settings_btn = gtk::Button::with_label(&tr("Settings"));
+    settings_btn.set_tooltip_text(Some(&tr("Settings")));
     brand_row.pack_start(&brand_lbl, true, true, 0);
-    brand_row.pack_start(&net_btn, false, false, 0);
+    brand_row.pack_start(&settings_btn, false, false, 0);
     sidebar.pack_start(&brand_row, false, false, 0);
 
     sidebar.pack_start(&gtk::Separator::new(gtk::Orientation::Horizontal), false, false, 0);
@@ -220,10 +220,17 @@ pub(crate) fn open_main_window(open_windows: Rc<Cell<usize>>, workspace: RemoteW
     sidebar.pack_start(&spacer, true, true, 0);
 
     sidebar.pack_start(&gtk::Separator::new(gtk::Orientation::Horizontal), false, false, 0);
+    let status_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let status_label = gtk::Label::new(Some(&format!("● {}", tr("Connecting..."))));
     status_label.set_halign(gtk::Align::Start);
+    status_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
     status_label.style_context().add_class("rd-status-connecting");
-    sidebar.pack_start(&status_label, false, false, 0);
+    let net_quick_btn = gtk::Button::with_label("⚙");
+    net_quick_btn.set_relief(gtk::ReliefStyle::None);
+    net_quick_btn.set_tooltip_text(Some(&tr("ID/Relay Server")));
+    status_row.pack_start(&status_label, true, true, 0);
+    status_row.pack_start(&net_quick_btn, false, false, 0);
+    sidebar.pack_start(&status_row, false, false, 0);
 
     // ===== RIGHT WORKSPACE =====
     let right_vbox = gtk::Box::new(gtk::Orientation::Vertical, 14);
@@ -427,8 +434,14 @@ pub(crate) fn open_main_window(open_windows: Rc<Cell<usize>>, workspace: RemoteW
     });
     {
         let win = window.clone();
-        net_btn.connect_clicked(move |_| {
-            show_network_dialog(&win);
+        settings_btn.connect_clicked(move |_| {
+            open_settings_window(&win, 0);
+        });
+    }
+    {
+        let win = window.clone();
+        net_quick_btn.connect_clicked(move |_| {
+            open_settings_window(&win, 2);
         });
     }
     {

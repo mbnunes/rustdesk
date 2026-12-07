@@ -1,6 +1,8 @@
+mod cm;
 mod file_transfer;
 mod home;
 mod remote;
+mod settings;
 
 use std::{
     cell::{Cell, RefCell},
@@ -11,7 +13,7 @@ use std::{
     },
 };
 
-use base::{config::keys, message_proto::*};
+use base::message_proto::*;
 use gtk::{
     gdk::{self, ModifierType},
     glib,
@@ -25,12 +27,13 @@ use crate::{
         MOUSE_BUTTON_BACK, MOUSE_BUTTON_FORWARD, MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT,
         MOUSE_BUTTON_WHEEL,
     },
-    lang, ui_interface,
+    lang,
     ui_session_interface::{InvokeUiSession, Session},
 };
 
 pub(crate) use file_transfer::open_file_transfer_window;
 pub(crate) use remote::RemoteWorkspace;
+pub(crate) use settings::{apply_theme_from_config, open_settings_window};
 
 const APP_CSS: &str = r#"
 .rd-sidebar {
@@ -814,85 +817,6 @@ pub(crate) fn show_error_dialog_async(
     dialog.show_all();
 }
 
-pub(crate) fn show_network_dialog(parent: &gtk::Window) {
-    let dialog = gtk::Dialog::with_buttons(
-        Some(&tr("ID/Relay Server")),
-        Some(parent),
-        gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT,
-        &[
-            (&tr("Cancel"), gtk::ResponseType::Cancel),
-            (&tr("OK"), gtk::ResponseType::Ok),
-        ],
-    );
-    dialog.set_default_size(440, 240);
-    let content = dialog.content_area();
-    content.set_spacing(8);
-    content.set_margin_top(12);
-    content.set_margin_bottom(12);
-    content.set_margin_start(14);
-    content.set_margin_end(14);
-
-    let grid = gtk::Grid::new();
-    grid.set_row_spacing(8);
-    grid.set_column_spacing(8);
-
-    let id_entry = gtk::Entry::new();
-    id_entry.set_hexpand(true);
-    id_entry.set_text(&ui_interface::get_option(
-        keys::OPTION_CUSTOM_RENDEZVOUS_SERVER,
-    ));
-
-    let relay_entry = gtk::Entry::new();
-    relay_entry.set_hexpand(true);
-    relay_entry.set_text(&ui_interface::get_option(keys::OPTION_RELAY_SERVER));
-
-    let api_entry = gtk::Entry::new();
-    api_entry.set_hexpand(true);
-    api_entry.set_text(&ui_interface::get_option(keys::OPTION_API_SERVER));
-
-    let key_entry = gtk::Entry::new();
-    key_entry.set_hexpand(true);
-    key_entry.set_text(&ui_interface::get_option(keys::OPTION_KEY));
-
-    for (row, (label, entry)) in [
-        (tr("ID Server"), &id_entry),
-        (tr("Relay Server"), &relay_entry),
-        (tr("API Server"), &api_entry),
-        (tr("Key"), &key_entry),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let lbl = gtk::Label::new(Some(&format!("{label}:")));
-        lbl.set_halign(gtk::Align::End);
-        grid.attach(&lbl, 0, row as i32, 1, 1);
-        grid.attach(*entry, 1, row as i32, 1, 1);
-    }
-
-    content.pack_start(&grid, true, true, 0);
-    dialog.show_all();
-
-    if dialog.run() == gtk::ResponseType::Ok {
-        ui_interface::set_option(
-            keys::OPTION_CUSTOM_RENDEZVOUS_SERVER.to_owned(),
-            id_entry.text().trim().to_owned(),
-        );
-        ui_interface::set_option(
-            keys::OPTION_RELAY_SERVER.to_owned(),
-            relay_entry.text().trim().to_owned(),
-        );
-        ui_interface::set_option(
-            keys::OPTION_API_SERVER.to_owned(),
-            api_entry.text().trim().to_owned(),
-        );
-        ui_interface::set_option(
-            keys::OPTION_KEY.to_owned(),
-            key_entry.text().trim().to_owned(),
-        );
-    }
-    dialog.close();
-}
-
 fn parse_password_arg(args: &[String]) -> Option<String> {
     let mut i = 2;
     while i + 1 < args.len() {
@@ -905,10 +829,6 @@ fn parse_password_arg(args: &[String]) -> Option<String> {
 }
 
 pub fn start(args: &mut [String]) {
-    if args.first().map(|s| s.as_str()) == Some("--cm") {
-        return;
-    }
-
     if let Err(err) = gtk::init() {
         log::error!("Failed to initialize GTK3: {err}");
         eprintln!("Failed to initialize GTK3 (is DISPLAY set?): {err}");
@@ -916,6 +836,12 @@ pub fn start(args: &mut [String]) {
     }
 
     install_css_once();
+    apply_theme_from_config();
+
+    if args.first().map(|s| s.as_str()) == Some("--cm") {
+        cm::start_cm();
+        return;
+    }
 
     let open_windows = Rc::new(Cell::new(0usize));
     let workspace = RemoteWorkspace::new(open_windows.clone());
@@ -933,7 +859,9 @@ pub fn start(args: &mut [String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_transfer::*, *};
+    use hbb_common::config::option2bool;
+
+    use super::{cm::session_kind_label, file_transfer::*, settings::bool_to_option, *};
 
     #[test]
     fn test_viewport_map_point_aspect_fit_and_offset() {
@@ -1006,5 +934,19 @@ mod tests {
         assert_eq!(format_size(512), "512 B");
         assert_eq!(format_size(1536), "1.5 KB");
         assert_eq!(format_size(2 * 1024 * 1024), "2.0 MB");
+    }
+
+    #[test]
+    fn test_settings_option_roundtrip_and_cm_labels() {
+        for key in ["enable-keyboard", "enable-audio", "enable-file-transfer"] {
+            assert!(option2bool(key, &bool_to_option(key, true)));
+            assert!(!option2bool(key, &bool_to_option(key, false)));
+        }
+        for key in ["allow-websocket", "direct-server", "force-always-relay"] {
+            assert!(option2bool(key, &bool_to_option(key, true)));
+            assert!(!option2bool(key, &bool_to_option(key, false)));
+        }
+        assert!(!session_kind_label(false, false, false, "").is_empty());
+        assert!(session_kind_label(false, false, false, "8080").contains("8080"));
     }
 }
