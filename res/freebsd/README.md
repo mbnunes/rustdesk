@@ -2,7 +2,7 @@
 
 This branch (`freebsd-native`) compiles and runs RustDesk **natively on FreeBSD 15 / GhostBSD 26** (`x86_64-unknown-freebsd`) over X11/XLibre and PulseAudio, without requiring Linuxulator.
 
-> **Note on GUI:** Flutter does not have an official native FreeBSD desktop target and Sciter does not distribute FreeBSD binaries. This branch includes a lightweight **native GTK3 GUI** (`src/gtk_ui.rs`) so you can both **receive** incoming connections and **initiate** outgoing remote desktop sessions natively on FreeBSD/GhostBSD (main window with local ID, temporary password, connection status, ID/Relay server configuration, recent sessions, and a remote viewer with video rendering, keyboard/mouse input, password/2FA dialogs, multi-monitor switching, `Ctrl+Alt+Del`, and fullscreen).
+> **Note on GUI:** Flutter does not have an official native FreeBSD desktop target and Sciter does not distribute FreeBSD binaries. This branch includes a lightweight **native GTK3 GUI** (`src/gtk_ui.rs`) so you can both **receive** incoming connections and **initiate** outgoing remote desktop and file-transfer sessions natively on FreeBSD/GhostBSD (main window with local ID, temporary password, connection status, ID/Relay server configuration, recent sessions; remote viewer with a collapsible centered floating top bar, video rendering, keyboard/mouse input, integrated Chat, dual-pane File Transfer, password/2FA dialogs, multi-monitor switching, `Ctrl+Alt+Del`, and fullscreen).
 
 ## 1. Install Native FreeBSD Build & Runtime Dependencies
 
@@ -39,14 +39,15 @@ sudo service rustdesk start
 ### Usage (GUI & CLI)
 
 ```sh
-rustdesk                                        # open native GTK3 main window
-rustdesk --connect <REMOTE_ID>                  # open remote viewer directly
-rustdesk --connect <REMOTE_ID> --password <PW>  # connect with password
+rustdesk                                              # open native GTK3 main window
+rustdesk --connect <REMOTE_ID>                        # open remote viewer directly
+rustdesk --connect <REMOTE_ID> --password <PW>        # connect with password
+rustdesk --file-transfer <REMOTE_ID>                  # open dual-pane file transfer directly
 rustdesk --version
 rustdesk --get-id
 sudo rustdesk --password "your-permanent-password"
-rustdesk --server                               # run host server directly in current X11 session
-rustdesk --tray                                 # start GTK3 system tray icon
+rustdesk --server                                     # run host server directly in current X11 session
+rustdesk --tray                                       # start GTK3 system tray icon
 ```
 
 ## 4. Architecture & Changes in This Branch
