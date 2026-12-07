@@ -1225,10 +1225,39 @@ fn set_x11_env(desktop: &Desktop) {
 
 #[inline]
 fn stop_rustdesk_servers() {
-    let _ = run_cmds(&format!(
-        r##"ps -ef | grep -E '{} +--server' | awk '{{print $2}}' | xargs -r kill -9"##,
-        crate::get_app_name().to_lowercase(),
-    ));
+    use hbb_common::libc::{kill, pid_t, SIGKILL};
+    let app_name = crate::get_app_name().to_lowercase();
+    let Ok(re) = Regex::new(&format!(
+        "{} +--server",
+        hbb_common::regex::escape(&app_name)
+    )) else {
+        return;
+    };
+    let self_pid = std::process::id();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|s| s.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid == self_pid || pid <= 1 {
+            continue;
+        }
+        let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
+            continue;
+        };
+        let cmdline_str = String::from_utf8_lossy(&cmdline).replace('\0', " ");
+        if re.is_match(&cmdline_str) {
+            unsafe {
+                kill(pid as pid_t, SIGKILL);
+            }
+        }
+    }
 }
 
 fn should_start_server(
@@ -1715,6 +1744,9 @@ pub fn is_prelogin() -> bool {
         return false;
     }
     let name = get_active_username();
+    if name.is_empty() {
+        return false;
+    }
     if let Ok(res) = run_cmds(&format!("getent passwd {}", name)) {
         return res.lines().any(|entry| {
             let shell = entry.trim().rsplit(':').next().unwrap_or_default();
@@ -1769,6 +1801,25 @@ fn is_opensuse() -> bool {
     false
 }
 
+fn resolve_xdg_runtime_dir(uid: &str, username: &str) -> String {
+    let default_dir = format!("/run/user/{uid}");
+    if Path::new(&default_dir).is_dir() {
+        return default_dir;
+    }
+    if let Some(dir) = get_consolekit_session_runtime_dir(uid) {
+        if Path::new(&dir).is_dir() {
+            return dir;
+        }
+    }
+    if !username.is_empty() {
+        let bsd_xdg = format!("/var/run/xdg/{username}");
+        if Path::new(&bsd_xdg).is_dir() {
+            return bsd_xdg;
+        }
+    }
+    default_dir
+}
+
 pub fn run_as_user<I, K, V>(
     arg: Vec<&str>,
     user: Option<(String, String)>,
@@ -1788,7 +1839,10 @@ where
         bail!("No valid uid");
     }
 
-    let xdg = &format!("XDG_RUNTIME_DIR=/run/user/{uid}");
+    let xdg = &format!(
+        "XDG_RUNTIME_DIR={}",
+        resolve_xdg_runtime_dir(&uid, &username)
+    );
     if *SUDO_E_PRESERVES_ENV {
         // Original logic: use sudo -E to preserve environment
         let mut args = vec![xdg, "-u", &username, cmd.to_str().unwrap_or("")];
@@ -1958,8 +2012,8 @@ pub fn block_input(_v: bool) -> (bool, String) {
 
 pub fn is_installed() -> bool {
     if let Ok(p) = std::env::current_exe() {
-        p.to_str().unwrap_or_default().starts_with("/usr")
-            || p.to_str().unwrap_or_default().starts_with("/nix/store")
+        let s = p.to_str().unwrap_or_default();
+        s.starts_with("/usr") || s.starts_with("/nix/store") || s.starts_with("/compat/linux/usr")
     } else {
         false
     }
@@ -2445,6 +2499,8 @@ mod desktop {
     use super::*;
 
     pub const XFCE4_PANEL: &str = "xfce4-panel";
+    pub const MATE_PANEL: &str = "mate-panel";
+    const MATE_SESSION: &str = "mate-session";
     pub const SDDM_GREETER: &str = "sddm-greeter";
 
     // xdg-desktop-portal runs on all Wayland desktops (GNOME, KDE, wlroots, etc.)
@@ -2656,6 +2712,8 @@ mod desktop {
                     GNOME_GOA_DAEMON,
                     PLASMA_KDED,
                     XFCE4_PANEL,
+                    MATE_PANEL,
+                    MATE_SESSION,
                     SDDM_GREETER,
                 ];
                 for proc in display_proc {
@@ -2722,7 +2780,7 @@ mod desktop {
                 }
                 Err(err) => {
                     log::debug!("Failed to get display for session {session}: {err}");
-                    String::new()
+                    get_consolekit_session_display(session).unwrap_or_default()
                 }
             }
         }
@@ -2788,6 +2846,8 @@ mod desktop {
                     GNOME_GOA_DAEMON,
                     PLASMA_KDED,
                     XFCE4_PANEL,
+                    MATE_PANEL,
+                    MATE_SESSION,
                     SDDM_GREETER,
                     tray.as_str(),
                 ];
@@ -3216,18 +3276,27 @@ fn switch_service(stop: bool) -> String {
     }
 }
 
+fn has_rc_d_service(app_name: &str) -> bool {
+    has_cmd("service") && Path::new(&format!("/usr/local/etc/rc.d/{app_name}")).exists()
+}
+
 pub fn uninstall_service(show_new_window: bool, _: bool) -> bool {
-    if !has_cmd("systemctl") {
+    let app_name = crate::get_app_name().to_lowercase();
+    let use_systemctl = has_cmd("systemctl");
+    let use_rc_d = !use_systemctl && has_rc_d_service(&app_name);
+    if !use_systemctl && !use_rc_d {
         // Failed when installed + flutter run + started by `show_new_window`.
         return false;
     }
     log::info!("Uninstalling service...");
     let cp = switch_service(true);
-    let app_name = crate::get_app_name().to_lowercase();
-    // systemctl kill rustdesk --tray, execute cp first
-    if !run_cmds_privileged(&format!(
-        "{cp} systemctl disable {app_name}; systemctl stop {app_name};"
-    )) {
+    let stop_cmd = if use_systemctl {
+        // systemctl kill rustdesk --tray, execute cp first
+        format!("{cp} systemctl disable {app_name}; systemctl stop {app_name};")
+    } else {
+        format!("{cp} service {app_name} disable; service {app_name} stop;")
+    };
+    if !run_cmds_privileged(&stop_cmd) {
         Config::set_option("stop-service".into(), "".into());
         return true;
     }
@@ -3240,15 +3309,20 @@ pub fn uninstall_service(show_new_window: bool, _: bool) -> bool {
 
 pub fn install_service() -> bool {
     let _installing = crate::platform::InstallingService::new();
-    if !has_cmd("systemctl") {
+    let app_name = crate::get_app_name().to_lowercase();
+    let use_systemctl = has_cmd("systemctl");
+    let use_rc_d = !use_systemctl && has_rc_d_service(&app_name);
+    if !use_systemctl && !use_rc_d {
         return false;
     }
     log::info!("Installing service...");
     let cp = switch_service(false);
-    let app_name = crate::get_app_name().to_lowercase();
-    if !run_cmds_privileged(&format!(
-        "{cp} systemctl enable {app_name}; systemctl start {app_name};"
-    )) {
+    let start_cmd = if use_systemctl {
+        format!("{cp} systemctl enable {app_name}; systemctl start {app_name};")
+    } else {
+        format!("{cp} service {app_name} enable; service {app_name} start;")
+    };
+    if !run_cmds_privileged(&start_cmd) {
         Config::set_option("stop-service".into(), "Y".into());
     }
     true
@@ -3257,9 +3331,14 @@ pub fn install_service() -> bool {
 fn check_if_stop_service() {
     if Config::get_option("stop-service".into()) == "Y" {
         let app_name = crate::get_app_name().to_lowercase();
-        allow_err!(run_cmds(&format!(
-            "systemctl disable {app_name}; systemctl stop {app_name}"
-        )));
+        let cmd = if has_cmd("systemctl") {
+            format!("systemctl disable {app_name}; systemctl stop {app_name}")
+        } else if has_rc_d_service(&app_name) {
+            format!("service {app_name} disable; service {app_name} stop")
+        } else {
+            return;
+        };
+        allow_err!(run_cmds(&cmd));
     }
 }
 

@@ -213,6 +213,11 @@ fn _get_values_of_seat0(indices: &[usize], ignore_gdm_wayland: bool) -> Vec<Stri
                 }
             }
         }
+        return line_values(indices, "");
+    }
+
+    if let Some(values) = get_values_of_seat0_consolekit(indices, ignore_gdm_wayland) {
+        return values;
     }
 
     line_values(indices, "")
@@ -222,7 +227,7 @@ pub fn is_active(sid: &str) -> bool {
     if let Ok(output) = run_loginctl(Some(vec!["show-session", "-p", "State", sid])) {
         String::from_utf8_lossy(&output.stdout).contains("active")
     } else {
-        false
+        is_consolekit_session_active(sid, false)
     }
 }
 
@@ -231,8 +236,192 @@ pub fn is_active_and_seat0(sid: &str) -> bool {
         String::from_utf8_lossy(&output.stdout).contains("State=active")
             && String::from_utf8_lossy(&output.stdout).contains("Seat=seat0")
     } else {
-        false
+        is_consolekit_session_active(sid, true)
     }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct ConsoleKitSession {
+    id: String,
+    uid: String,
+    seat: String,
+    session_type: String,
+    active_flag: Option<bool>,
+    state_active: bool,
+    x11_display: String,
+    xdg_runtime_dir: String,
+}
+
+impl ConsoleKitSession {
+    fn is_active(&self) -> bool {
+        self.active_flag.unwrap_or(self.state_active)
+    }
+
+    fn display_server(&self) -> &str {
+        if !self.session_type.is_empty()
+            && self.session_type != "tty"
+            && self.session_type != "unspecified"
+        {
+            &self.session_type
+        } else if !self.x11_display.is_empty() {
+            DISPLAY_SERVER_X11
+        } else {
+            "unspecified"
+        }
+    }
+}
+
+fn parse_consolekit_sessions(output: &str) -> Vec<ConsoleKitSession> {
+    let mut sessions = Vec::new();
+    let mut current: Option<ConsoleKitSession> = None;
+
+    for line in output.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        if !line.starts_with(char::is_whitespace) {
+            if let Some(prev) = current.take() {
+                sessions.push(prev);
+            }
+            if let Some(id) = line.trim().strip_suffix(':') {
+                if !id.is_empty() {
+                    current = Some(ConsoleKitSession {
+                        id: id.to_owned(),
+                        ..Default::default()
+                    });
+                }
+            }
+            continue;
+        }
+        let Some(cur) = current.as_mut() else {
+            continue;
+        };
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let val = val.trim().trim_matches('\'');
+        match key {
+            "unix-user" => cur.uid = val.to_owned(),
+            "seat" => cur.seat = val.to_owned(),
+            "session-type" => cur.session_type = val.to_lowercase(),
+            "active" => cur.active_flag = Some(val.eq_ignore_ascii_case("true")),
+            "session-state" => cur.state_active = val.eq_ignore_ascii_case("active"),
+            "x11-display" => cur.x11_display = val.to_owned(),
+            "XDG_RUNTIME_DIR" => cur.xdg_runtime_dir = val.to_owned(),
+            _ => {}
+        }
+    }
+    if let Some(last) = current {
+        sessions.push(last);
+    }
+    sessions
+}
+
+fn list_consolekit_sessions() -> Vec<ConsoleKitSession> {
+    match Command::new("ck-list-sessions").output() {
+        Ok(output) if output.status.success() => {
+            parse_consolekit_sessions(&String::from_utf8_lossy(&output.stdout))
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn consolekit_session_values(
+    sessions: &[ConsoleKitSession],
+    indices: &[usize],
+    ignore_gdm_wayland: bool,
+    resolve_username: impl Fn(&str) -> String,
+) -> Option<Vec<String>> {
+    let pick = |require_seat0: bool| -> Option<Vec<String>> {
+        for s in sessions {
+            if !s.is_active() {
+                continue;
+            }
+            if require_seat0 {
+                if s.seat != "seat0" {
+                    continue;
+                }
+            } else {
+                let d = s.display_server();
+                if d == "tty" || d == "unspecified" {
+                    continue;
+                }
+            }
+            let username = resolve_username(&s.uid);
+            if ignore_gdm_wayland
+                && is_gdm_user(&username)
+                && s.display_server() == DISPLAY_SERVER_WAYLAND
+            {
+                continue;
+            }
+            return Some(
+                indices
+                    .iter()
+                    .map(|&idx| match idx {
+                        0 => s.id.clone(),
+                        1 => s.uid.clone(),
+                        2 => username.clone(),
+                        3 => s.seat.clone(),
+                        _ => String::new(),
+                    })
+                    .collect(),
+            );
+        }
+        None
+    };
+    pick(true).or_else(|| pick(false))
+}
+
+fn get_values_of_seat0_consolekit(
+    indices: &[usize],
+    ignore_gdm_wayland: bool,
+) -> Option<Vec<String>> {
+    let sessions = list_consolekit_sessions();
+    consolekit_session_values(&sessions, indices, ignore_gdm_wayland, |uid| {
+        uid.parse::<u32>()
+            .ok()
+            .and_then(get_user_by_uid)
+            .map(|u| u.name().to_string_lossy().into_owned())
+            .unwrap_or_default()
+    })
+}
+
+fn is_consolekit_session_active(sid: &str, require_seat0: bool) -> bool {
+    if sid.is_empty() {
+        return false;
+    }
+    list_consolekit_sessions()
+        .iter()
+        .any(|s| s.id == sid && s.is_active() && (!require_seat0 || s.seat == "seat0"))
+}
+
+pub fn get_consolekit_session_display(sid: &str) -> Option<String> {
+    if sid.is_empty() {
+        return None;
+    }
+    list_consolekit_sessions()
+        .into_iter()
+        .find(|s| s.id == sid && !s.x11_display.is_empty())
+        .map(|s| s.x11_display)
+}
+
+pub fn get_consolekit_session_runtime_dir(uid: &str) -> Option<String> {
+    if uid.is_empty() {
+        return None;
+    }
+    let sessions = list_consolekit_sessions();
+    sessions
+        .iter()
+        .find(|s| {
+            s.uid == uid && s.is_active() && s.seat == "seat0" && !s.xdg_runtime_dir.is_empty()
+        })
+        .or_else(|| {
+            sessions
+                .iter()
+                .find(|s| s.uid == uid && s.is_active() && !s.xdg_runtime_dir.is_empty())
+        })
+        .map(|s| s.xdg_runtime_dir.clone())
 }
 
 // Check both "Lock" and "Switch user"
@@ -558,5 +747,55 @@ mod tests {
         assert_eq!(shell_quote("`id`"), "'`id`'");
         assert_eq!(shell_quote("a && b"), "'a && b'");
         assert_eq!(shell_quote("a | b"), "'a | b'");
+    }
+
+    #[test]
+    fn test_parse_consolekit_sessions_ghostbsd() {
+        let output = "\
+Session1:
+\tunix-user = '1000'
+\tseat = 'seat0'
+\tsession-type = 'unspecified'
+\tsession-state = 'online'
+\tactive = FALSE
+\tx11-display = ''
+\tXDG_RUNTIME_DIR = '/var/run/xdg/other'
+Session2:
+\tunix-user = '1001'
+\trealname = 'Test User'
+\tseat = 'seat0'
+\tsession-type = 'unspecified'
+\tsession-class = 'user'
+\tsession-state = 'active'
+\tactive = TRUE
+\tx11-display = ':0'
+\tXDG_RUNTIME_DIR = '/var/run/xdg/alice'
+";
+        let sessions = parse_consolekit_sessions(output);
+        assert_eq!(sessions.len(), 2);
+        assert!(!sessions[0].is_active());
+        assert!(sessions[1].is_active());
+        assert_eq!(sessions[1].id, "Session2");
+        assert_eq!(sessions[1].uid, "1001");
+        assert_eq!(sessions[1].seat, "seat0");
+        assert_eq!(sessions[1].x11_display, ":0");
+        assert_eq!(sessions[1].xdg_runtime_dir, "/var/run/xdg/alice");
+        assert_eq!(sessions[1].display_server(), DISPLAY_SERVER_X11);
+
+        let values = consolekit_session_values(&sessions, &[0, 1, 2], true, |uid| {
+            if uid == "1001" {
+                "alice".to_owned()
+            } else {
+                String::new()
+            }
+        });
+        assert_eq!(
+            values,
+            Some(vec![
+                "Session2".to_owned(),
+                "1001".to_owned(),
+                "alice".to_owned(),
+            ])
+        );
     }
 }
