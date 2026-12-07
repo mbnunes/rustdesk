@@ -1,16 +1,16 @@
 use super::{
-    connect_with_path, ipc_auth::ensure_peer_executable_matches_current_by_pid_opt, Connection,
+    connect_with_path, ipc_auth::ensure_peer_executable_matches_current_by_pid_opt,
+    platform_ipc_path_for_uid, Connection,
 };
 use hbb_common::{
     anyhow::{anyhow, ensure},
-    config::Config,
     ResultType,
 };
 
 const IPC_TIMEOUT: u64 = 1_000;
 
 pub(super) async fn verified_main(ms_timeout: u64, target: u32) -> ResultType<Connection> {
-    let connection = connect_with_path(ms_timeout, &Config::ipc_path_for_uid(target, "")).await?;
+    let connection = connect_with_path(ms_timeout, &platform_ipc_path_for_uid(target, "")).await?;
     verify_main_peer(&connection, target)?;
     Ok(connection)
 }
@@ -34,7 +34,7 @@ pub(super) async fn verify_sync_client(connection: &Connection) -> ResultType<()
     let pid = connection
         .peer_pid()
         .ok_or_else(|| anyhow!("Missing sync client PID"))?;
-    let main = connect_with_path(IPC_TIMEOUT, &Config::ipc_path_for_uid(uid, "")).await?;
+    let main = connect_with_path(IPC_TIMEOUT, &platform_ipc_path_for_uid(uid, "")).await?;
     ensure!(
         main.peer_uid() == Some(uid) && main.peer_pid() == Some(pid),
         "Expected the user main IPC server"
@@ -103,7 +103,7 @@ mod tests {
     async fn check_sync_senders(mut other: Child) -> ResultType<()> {
         *hbb_common::config::APP_NAME.write().unwrap() =
             format!("rd-sync-{}", uuid::Uuid::new_v4());
-        let main_path = Config::ipc_path("");
+        let main_path = crate::ipc::platform_ipc_path("");
         let directory = Path::new(&main_path).parent().unwrap().to_owned();
         fs::DirBuilder::new().mode(0o700).create(&directory)?;
         let sync_path = format!("{main_path}.sync");

@@ -3,7 +3,7 @@ mod ipc_auth;
 #[cfg(all(windows, test))]
 #[path = "ipc/config_tests.rs"]
 pub(crate) mod config_tests;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 #[path = "ipc/unix_credentials.rs"]
 pub(crate) mod unix_credentials;
 #[cfg(windows)]
@@ -80,7 +80,7 @@ pub(crate) use ipc_auth::{
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ipc_fs::terminal_count_candidate_uids;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 use ipc_fs::{
     check_pid, ensure_secure_ipc_parent_dir, scrub_secure_ipc_parent_dir,
     should_scrub_parent_entries_after_check_pid, write_pid,
@@ -92,9 +92,9 @@ use parity_tokio_ipc::{
     Connection as Conn, ConnectionClient as ConnClient, Endpoint, Incoming, SecurityAttributes,
 };
 use serde_derive::{Deserialize, Serialize};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 use std::cell::Cell;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 use std::os::unix::fs::PermissionsExt;
 use std::{
     collections::HashMap,
@@ -114,18 +114,54 @@ const _: () = assert!(IPC_TOKEN_LEN % 2 == 0);
 pub static EXIT_RECV_CLOSE: AtomicBool = AtomicBool::new(true);
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+#[inline]
+pub(crate) fn platform_ipc_path(postfix: &str) -> String {
+    Config::ipc_path(postfix)
+}
+
+#[cfg(target_os = "freebsd")]
+#[inline]
+pub(crate) fn platform_ipc_path(postfix: &str) -> String {
+    let uid = unsafe { hbb_common::libc::geteuid() as u32 };
+    platform_ipc_path_for_uid(uid, postfix)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
+#[inline]
+pub(crate) fn platform_ipc_path(postfix: &str) -> String {
+    Config::ipc_path(postfix)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[inline]
+pub(crate) fn platform_ipc_path_for_uid(uid: u32, postfix: &str) -> String {
+    Config::ipc_path_for_uid(uid, postfix)
+}
+
+#[cfg(target_os = "freebsd")]
+#[inline]
+pub(crate) fn platform_ipc_path_for_uid(uid: u32, postfix: &str) -> String {
+    let app = config::APP_NAME.read().unwrap().clone();
+    if config::is_service_ipc_postfix(postfix) {
+        format!("/tmp/{app}/ipc{postfix}")
+    } else {
+        format!("/tmp/{app}-{uid}/ipc{postfix}")
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 thread_local! {
     static USE_USER_MAIN_IPC: Cell<bool> = Cell::new(false);
 }
 
 #[must_use = "bind this guard to a local variable to keep the IPC scope active"]
-/// Thread-local guard for routing root main IPC to the active user on Linux/macOS.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+/// Thread-local guard for routing root main IPC to the active user on Linux/FreeBSD/macOS.
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 pub(crate) struct UserMainIpcScope {
     previous: bool,
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 impl UserMainIpcScope {
     pub(crate) fn new() -> Self {
         let previous = USE_USER_MAIN_IPC.with(|use_user_main| {
@@ -137,7 +173,7 @@ impl UserMainIpcScope {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 impl Drop for UserMainIpcScope {
     fn drop(&mut self) {
         USE_USER_MAIN_IPC.with(|use_user_main| use_user_main.set(self.previous));
@@ -153,7 +189,7 @@ pub async fn connect_service(ms_timeout: u64) -> ResultType<ConnectionTmpl<ConnC
 pub(crate) async fn connect_root_service(
     ms_timeout: u64,
 ) -> ResultType<ConnectionTmpl<ConnClient>> {
-    let connection = connect_with_path(ms_timeout, &Config::ipc_path(crate::POSTFIX_SERVICE))
+    let connection = connect_with_path(ms_timeout, &platform_ipc_path(crate::POSTFIX_SERVICE))
         .await
         .map_err(crate::trusted_devices::authority::Unavailable)?;
     ipc_auth::verify_service_uid(connection.peer_uid())?;
@@ -638,13 +674,13 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
                 Ok(stream) => {
                     let mut stream = Connection::new(stream);
                     let postfix = postfix.to_owned();
-                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
                     if config::is_service_ipc_postfix(&postfix) {
                         if !authorize_service_scoped_ipc_connection(&stream, &postfix) {
                             continue;
                         }
                     }
-                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
                     if postfix.is_empty() && !authorize_unix_main_ipc_connection(&stream) {
                         continue;
                     }
@@ -677,7 +713,7 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
                                     //
                                     // Keep this explicit branch to avoid policy drift between `_service` and
                                     // uinput IPC paths while still minimizing exposed message surface here.
-                                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                                    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
                                     if postfix == crate::POSTFIX_SERVICE {
                                         if matches!(&data, Data::SyncConfig(_)) {
                                             if let Err(err) = unix_credentials::verify_sync_client(&stream).await {
@@ -705,7 +741,7 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
                                     // deserialize into `Data`. Peer close/reset is returned as
                                     // `Err` by `ConnectionTmpl::next()`. Keep the historical
                                     // ignore behavior except on the protected `_service` channel.
-                                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                                    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
                                     {
                                         if postfix == crate::POSTFIX_SERVICE {
                                             break;
@@ -725,12 +761,12 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
 }
 
 pub async fn new_listener(postfix: &str) -> ResultType<Incoming> {
-    let path = Config::ipc_path(postfix);
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let path = platform_ipc_path(postfix);
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
     let should_scrub_parent_entries = ensure_secure_ipc_parent_dir(&path, postfix)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
     let existing_listener_alive = check_pid(postfix).await;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
     if should_scrub_parent_entries_after_check_pid(
         should_scrub_parent_entries,
         existing_listener_alive,
@@ -772,9 +808,9 @@ pub async fn new_listener(postfix: &str) -> ResultType<Incoming> {
             } else {
                 log::info!("Started ipc{} server at path: {}", postfix, &path);
             }
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
             {
-                // NOTE: On Linux/macOS, some IPC sockets are intentionally world-connectable
+                // NOTE: On Linux/FreeBSD/macOS, some IPC sockets are intentionally world-connectable
                 // (0666) so the active (non-root) user process can connect. Authorization is
                 // enforced at accept-time for these channels, and the protected `_service`
                 // channel is further restricted by an explicit message allowlist (SyncConfig
@@ -898,11 +934,11 @@ async fn handle(data: Data, stream: &mut Connection) {
                 if is_server() {
                     let _ = privacy_mode::turn_off_privacy(0, Some(PrivacyModeState::OffByPeer));
                 }
-                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
                 if crate::is_main() {
                     // below part is for main windows can be reopen during rustdesk installation and installing service from UI
                     // this make new ipc server (domain socket) can be created.
-                    std::fs::remove_file(&Config::ipc_path("")).ok();
+                    std::fs::remove_file(&platform_ipc_path("")).ok();
                     #[cfg(target_os = "linux")]
                     {
                         hbb_common::sleep((crate::platform::SERVICE_INTERVAL * 2) as f32 / 1000.0)
@@ -1502,7 +1538,7 @@ async fn connect_with_path(ms_timeout: u64, path: &str) -> ResultType<Connection
     Ok(ConnectionTmpl::new(client))
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 #[inline]
 fn select_server_uid_for_user_main_ipc(
     server_uids: &[u32],
@@ -1536,7 +1572,7 @@ fn select_server_uid_for_user_main_ipc(
     bail!("Multiple --server processes found for user main IPC");
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 fn running_server_uids_for_current_exe() -> ResultType<Vec<u32>> {
     let current_exe = std::env::current_exe()?;
     let current_exe_path = std::fs::canonicalize(&current_exe)?;
@@ -1568,12 +1604,12 @@ fn running_server_uids_for_current_exe() -> ResultType<Vec<u32>> {
     Ok(server_uids)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 fn user_main_ipc_server_uid() -> ResultType<u32> {
     let server_uids = running_server_uids_for_current_exe()?;
     #[cfg(target_os = "linux")]
     let prefer_root = crate::platform::linux::is_login_screen_wayland();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "freebsd", target_os = "macos"))]
     let prefer_root = false;
     select_server_uid_for_user_main_ipc(&server_uids, active_uid(), prefer_root)
 }
@@ -1589,7 +1625,7 @@ pub async fn connect(ms_timeout: u64, postfix: &str) -> ResultType<ConnectionTmp
             .await??,
         ));
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
     {
         if postfix == crate::POSTFIX_SERVICE {
             return connect_root_service(ms_timeout).await;
@@ -1601,23 +1637,23 @@ pub async fn connect(ms_timeout: u64, postfix: &str) -> ResultType<ConnectionTmp
             let uid = user_main_ipc_server_uid()?;
             return unix_credentials::verified_main(ms_timeout, uid).await;
         }
-        let path = Config::ipc_path(postfix);
+        let path = platform_ipc_path(postfix);
         return connect_with_path(ms_timeout, &path).await;
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
     {
         let path = Config::ipc_path(postfix);
         connect_with_path(ms_timeout, &path).await
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 pub async fn connect_for_uid(
     ms_timeout: u64,
     uid: u32,
     postfix: &str,
 ) -> ResultType<ConnectionTmpl<ConnClient>> {
-    let path = Config::ipc_path_for_uid(uid, postfix);
+    let path = platform_ipc_path_for_uid(uid, postfix);
     let conn = connect_with_path(ms_timeout, &path).await?;
     #[cfg(target_os = "macos")]
     if postfix.is_empty()
@@ -1738,7 +1774,7 @@ where
             .await
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
     async fn send_after_main_listener_ready(
         &mut self,
         data: &Data,
@@ -1752,7 +1788,7 @@ where
         self.send(data).await
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
     pub(crate) async fn send_takeover_close(&mut self, ms_timeout: u64) -> ResultType<()> {
         self.send_after_main_listener_ready(&Data::Close, ms_timeout)
             .await
@@ -2423,13 +2459,7 @@ pub async fn get_terminal_session_count() -> ResultType<usize> {
     let candidate_uids = terminal_count_candidate_uids(effective_uid);
     let mut last_err: Option<anyhow::Error> = None;
     for candidate_uid in candidate_uids {
-        #[cfg(target_os = "linux")]
-        let socket_path = Config::ipc_path_for_uid(candidate_uid, "");
-        #[cfg(target_os = "freebsd")]
-        let socket_path = {
-            let _ = candidate_uid;
-            Config::ipc_path("")
-        };
+        let socket_path = platform_ipc_path_for_uid(candidate_uid, "");
         let connect_result = timeout(timeout_ms, Endpoint::connect(&socket_path))
             .await
             .map_err(|err| {
