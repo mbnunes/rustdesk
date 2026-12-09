@@ -649,20 +649,34 @@ pub(crate) fn modifiers_from_state(state: ModifierType) -> (bool, bool, bool, bo
     let alt = state.contains(ModifierType::MOD1_MASK);
     let ctrl = state.contains(ModifierType::CONTROL_MASK);
     let shift = state.contains(ModifierType::SHIFT_MASK);
-    let command =
-        state.contains(ModifierType::SUPER_MASK) || state.contains(ModifierType::META_MASK);
+    // On X11/XKB, META_MASK is often mapped to Alt; use SUPER_MASK for Win/Command.
+    let command = state.contains(ModifierType::SUPER_MASK);
     (alt, ctrl, shift, command)
 }
 
 pub(crate) fn lock_modes_from_state(state: ModifierType) -> i32 {
+    // Bit positions must match `src/keyboard.rs::parse_add_lock_modes_modifiers`:
+    // CAPS_LOCK = 1 (bit 1 -> 2), NUM_LOCK = 2 (bit 2 -> 4).
+    const CAPS_LOCK_BIT: i32 = 1 << 1;
+    const NUM_LOCK_BIT: i32 = 1 << 2;
     let mut modes = 0;
     if state.contains(ModifierType::LOCK_MASK) {
-        modes |= 1;
+        modes |= CAPS_LOCK_BIT;
     }
     if state.contains(ModifierType::MOD2_MASK) {
-        modes |= 2;
+        modes |= NUM_LOCK_BIT;
     }
     modes
+}
+
+pub(crate) fn is_stale_modifier_keyval(keyval: i32, state: ModifierType) -> bool {
+    match keyval as u32 {
+        0xffe1 | 0xffe2 => !state.contains(ModifierType::SHIFT_MASK),
+        0xffe3 | 0xffe4 => !state.contains(ModifierType::CONTROL_MASK),
+        0xffe9 | 0xffea => !state.contains(ModifierType::MOD1_MASK),
+        0xffeb | 0xffec => !state.contains(ModifierType::SUPER_MASK),
+        _ => false,
+    }
 }
 
 pub(crate) fn gtk_button_to_mask(button: u32) -> Option<i32> {
@@ -1018,7 +1032,22 @@ mod tests {
 
         let state = ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK | ModifierType::LOCK_MASK;
         assert_eq!(modifiers_from_state(state), (false, true, true, false));
-        assert_eq!(lock_modes_from_state(state), 1);
+        // CapsLock is bit 1 (1 << 1 = 2); NumLock is bit 2 (1 << 2 = 4).
+        assert_eq!(lock_modes_from_state(ModifierType::LOCK_MASK), 1 << 1);
+        assert_eq!(lock_modes_from_state(ModifierType::MOD2_MASK), 1 << 2);
+        assert_eq!(
+            lock_modes_from_state(ModifierType::LOCK_MASK | ModifierType::MOD2_MASK),
+            (1 << 1) | (1 << 2)
+        );
+        // X11 often maps Alt to MOD1_MASK | META_MASK; must not report Super/Command.
+        assert_eq!(
+            modifiers_from_state(ModifierType::MOD1_MASK | ModifierType::META_MASK),
+            (true, false, false, false)
+        );
+        assert!(is_stale_modifier_keyval(0xffe3, ModifierType::empty()));
+        assert!(!is_stale_modifier_keyval(0xffe3, ModifierType::CONTROL_MASK));
+        assert!(is_stale_modifier_keyval(0xffe9, ModifierType::empty()));
+        assert!(!is_stale_modifier_keyval(0xffe9, ModifierType::MOD1_MASK));
 
         assert_eq!(format_id("1912348975"), "191 234 897 5");
         assert_eq!(format_id("123 456 789"), "123 456 789");

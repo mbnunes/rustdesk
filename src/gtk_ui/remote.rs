@@ -1,12 +1,13 @@
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
     sync::atomic::Ordering,
 };
 
 use gtk::{
     cairo,
-    gdk::{EventMask, ScrollDirection},
+    gdk::{EventMask, ModifierType, ScrollDirection},
     glib::{self, translate::IntoGlib, Propagation},
     prelude::*,
 };
@@ -14,9 +15,10 @@ use hbb_common::{rendezvous_proto::ConnType, SessionID};
 
 use super::{
     append_bounded_chat_line, format_id, gtk_button_to_mask, is_non_blocking_status_msgtype,
-    lock_modes_from_state, modifiers_from_state, open_file_transfer_window, replace_active_dialog,
-    show_2fa_dialog_async, show_error_dialog_async, show_insecure_connection_dialog_async,
-    show_password_dialog_async, tr, zeroize_secret, GtkSessionHandler, UiEvent, Viewport,
+    is_stale_modifier_keyval, lock_modes_from_state, modifiers_from_state,
+    open_file_transfer_window, replace_active_dialog, show_2fa_dialog_async,
+    show_error_dialog_async, show_insecure_connection_dialog_async, show_password_dialog_async, tr,
+    zeroize_secret, GtkSessionHandler, UiEvent, Viewport,
 };
 use crate::{
     common::input::{MOUSE_TYPE_DOWN, MOUSE_TYPE_MOVE, MOUSE_TYPE_UP, MOUSE_TYPE_WHEEL},
@@ -429,11 +431,58 @@ impl RemoteWorkspace {
 
         let viewport = Rc::new(RefCell::new(Viewport::default()));
         let remote_cursor = Rc::new(RefCell::new(Option::<(i32, i32)>::None));
+        let pressed_keys: Rc<RefCell<HashMap<i32, i32>>> = Rc::new(RefCell::new(HashMap::new()));
         let original_size_mode = Rc::new(Cell::new(session.get_view_style() == "original"));
         let current_display = Rc::new(Cell::new(0i32));
         let last_password = Rc::new(RefCell::new(password));
         let active_dialog = Rc::new(RefCell::new(Option::<gtk::Dialog>::None));
         let chat_panel = ChatPanel::new(&window, &peer_id, session.clone(), chat_unread_badge);
+
+        let release_all_pressed_keys: Rc<dyn Fn()> = {
+            let s = session.clone();
+            let pk = pressed_keys.clone();
+            Rc::new(move || {
+                let held: Vec<(i32, i32)> = pk.borrow_mut().drain().collect();
+                if held.is_empty() {
+                    return;
+                }
+                let kb_mode = s.get_keyboard_mode();
+                for (hwcode, keyval) in held {
+                    s.handle_flutter_raw_key_event(
+                        session_id, &kb_mode, "", keyval, hwcode, 0, false,
+                    );
+                }
+            })
+        };
+
+        let reconcile_stale_modifiers: Rc<dyn Fn(ModifierType)> = {
+            let s = session.clone();
+            let pk = pressed_keys.clone();
+            Rc::new(move |state: ModifierType| {
+                let stale: Vec<(i32, i32)> = {
+                    let mut map = pk.borrow_mut();
+                    let stale_keys: Vec<(i32, i32)> = map
+                        .iter()
+                        .filter(|(_, &keyval)| is_stale_modifier_keyval(keyval, state))
+                        .map(|(&hw, &kv)| (hw, kv))
+                        .collect();
+                    for (hw, _) in &stale_keys {
+                        map.remove(hw);
+                    }
+                    stale_keys
+                };
+                if stale.is_empty() {
+                    return;
+                }
+                let kb_mode = s.get_keyboard_mode();
+                let locks = lock_modes_from_state(state);
+                for (hwcode, keyval) in stale {
+                    s.handle_flutter_raw_key_event(
+                        session_id, &kb_mode, "", keyval, hwcode, locks, false,
+                    );
+                }
+            })
+        };
 
         // ===== TAB HEADER =====
         let tab_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -456,7 +505,9 @@ impl RemoteWorkspace {
             let act_dlg = active_dialog.clone();
             let cp = chat_panel.clone();
             let pw_ref = last_password.clone();
+            let release_keys = release_all_pressed_keys.clone();
             Rc::new(move || {
+                release_keys();
                 replace_active_dialog(&act_dlg, None);
                 zeroize_secret(&mut pw_ref.borrow_mut());
                 cp.destroy();
@@ -942,7 +993,9 @@ impl RemoteWorkspace {
         {
             let s = session.clone();
             let vp_ref = viewport.clone();
+            let reconcile = reconcile_stale_modifiers.clone();
             drawing_area.connect_motion_notify_event(move |_, ev| {
+                reconcile(ev.state());
                 let (wx, wy) = ev.position();
                 if let Some((rx, ry)) = vp_ref.borrow().map_point(wx, wy) {
                     let (alt, ctrl, shift, cmd) = modifiers_from_state(ev.state());
@@ -954,8 +1007,10 @@ impl RemoteWorkspace {
         {
             let s = session.clone();
             let vp_ref = viewport.clone();
+            let reconcile = reconcile_stale_modifiers.clone();
             drawing_area.connect_button_press_event(move |area, ev| {
                 area.grab_focus();
+                reconcile(ev.state());
                 if let Some(btn_mask) = gtk_button_to_mask(ev.button()) {
                     let (wx, wy) = ev.position();
                     if let Some((rx, ry)) = vp_ref.borrow().map_point(wx, wy) {
@@ -1019,10 +1074,15 @@ impl RemoteWorkspace {
         }
         {
             let s = session.clone();
+            let pk = pressed_keys.clone();
+            let reconcile = reconcile_stale_modifiers.clone();
             drawing_area.connect_key_press_event(move |_, ev| {
+                let state = ev.state();
+                reconcile(state);
                 let keyval = ev.keyval().into_glib() as i32;
                 let hwcode = ev.hardware_keycode() as i32;
-                let locks = lock_modes_from_state(ev.state());
+                let locks = lock_modes_from_state(state);
+                pk.borrow_mut().insert(hwcode, keyval);
                 let kb_mode = s.get_keyboard_mode();
                 s.handle_flutter_raw_key_event(session_id, &kb_mode, "", keyval, hwcode, locks, true);
                 Propagation::Stop
@@ -1030,15 +1090,24 @@ impl RemoteWorkspace {
         }
         {
             let s = session.clone();
+            let pk = pressed_keys.clone();
             drawing_area.connect_key_release_event(move |_, ev| {
                 let keyval = ev.keyval().into_glib() as i32;
                 let hwcode = ev.hardware_keycode() as i32;
                 let locks = lock_modes_from_state(ev.state());
+                pk.borrow_mut().remove(&hwcode);
                 let kb_mode = s.get_keyboard_mode();
                 s.handle_flutter_raw_key_event(
                     session_id, &kb_mode, "", keyval, hwcode, locks, false,
                 );
                 Propagation::Stop
+            });
+        }
+        {
+            let release_keys = release_all_pressed_keys.clone();
+            drawing_area.connect_focus_out_event(move |_, _| {
+                release_keys();
+                Propagation::Proceed
             });
         }
 
