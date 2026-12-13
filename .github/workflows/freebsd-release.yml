@@ -1,0 +1,83 @@
+name: FreeBSD release
+
+# Builds the native FreeBSD binary inside a FreeBSD VM and publishes a .pkg and a
+# binary tarball. Push a tag such as v1.5.4-freebsd.1 to release; a manual run
+# only uploads the artifacts to the workflow run.
+on:
+  push:
+    tags:
+      - "v*-freebsd.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version label for the artifacts (v<upstream>-freebsd.<N>)"
+        required: true
+        default: "v1.5.4-freebsd.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build in FreeBSD VM
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.1"
+          mem: 12288
+          sync: rsync
+          copyback: true
+          envs: "TAG"
+          prepare: |
+            mkdir -p /usr/local/etc/pkg/repos
+            echo 'FreeBSD: { url: "pkg+https://pkg.FreeBSD.org/${ABI}/latest" }' > /usr/local/etc/pkg/repos/FreeBSD.conf
+            pkg update -f
+            pkg install -y \
+              rust pkgconf git \
+              libvpx aom libyuv opus \
+              pulseaudio dbus gtk3 \
+              gstreamer1 gstreamer1-plugins gstreamer1-plugins-base \
+              libX11 libXtst libXrandr libXfixes libxcb libxkbcommon xdotool \
+              consolekit2 sudo xrandr
+          run: |
+            set -e
+            export CARGO_TARGET_DIR=/var/tmp/rustdesk-target
+            cargo build --release --bin rustdesk --features linux-pkg-config
+            RUSTDESK_BIN="${CARGO_TARGET_DIR}/release/rustdesk" sh res/freebsd/package.sh "${TAG}" dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustdesk-${{ env.TAG }}-freebsd
+          path: dist/*
+
+      - name: Publish GitHub release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<EOF
+          Native FreeBSD 15 / GhostBSD build (amd64) of the \`freebsd-native\` branch.
+
+          Install the package:
+
+          \`\`\`sh
+          sudo pkg add ./$(cd dist && ls *.pkg)
+          sudo sysrc rustdesk_enable=YES
+          sudo service rustdesk start
+          \`\`\`
+
+          The tarball holds the same files under \`/usr/local\` for a manual install.
+          EOF
+          gh release create "${TAG}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "RustDesk ${TAG}" \
+            --notes-file notes.md \
+            --target "${GITHUB_SHA}"
