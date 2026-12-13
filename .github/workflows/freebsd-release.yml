@@ -41,15 +41,16 @@ jobs:
             echo 'FreeBSD-ports: { url: "pkg+https://pkg.FreeBSD.org/${ABI}/latest", mirror_type: "srv" }' > /usr/local/etc/pkg/repos/FreeBSD-ports.conf
             pkg update -f
             pkg install -y \
-              rust pkgconf git \
+              rust pkgconf git llvm19 \
               libvpx aom libyuv opus \
               pulseaudio dbus gtk3 \
-              gstreamer1 gstreamer1-plugins gstreamer1-plugins-base \
+              gstreamer1 gstreamer1-plugins \
               libX11 libXtst libXrandr libXfixes libxcb libxkbcommon xdotool \
               consolekit2 sudo xrandr
           run: |
             set -e
             export CARGO_TARGET_DIR=/var/tmp/rustdesk-target
+            export LIBCLANG_PATH=/usr/local/llvm19/lib
             cargo build --release --bin rustdesk --features linux-pkg-config
             RUSTDESK_BIN="${CARGO_TARGET_DIR}/release/rustdesk" sh res/freebsd/package.sh "${TAG}" dist
 
