@@ -56,7 +56,7 @@ install -m 0644 "${REPO_ROOT}/res/freebsd/rustdesk.desktop" "${STAGE}${PREFIX}/s
 install -m 0644 "${REPO_ROOT}/res/128x128.png" "${STAGE}${PREFIX}/share/icons/hicolor/128x128/apps/rustdesk.png"
 
 # Packages owning the shared libraries the binary links, plus tools it runs or dlopens.
-# Base-system libraries are owned by no package (or by GhostBSD-* base packages) and are skipped.
+# Base-system libraries are owned by no package (or by FreeBSD-*/GhostBSD-* pkgbase packages) and are skipped.
 deps_names() {
     ldd "${BIN}" | awk '/=>/ { print $3 }' | while read -r lib; do
         pkg which -q "${lib}" 2>/dev/null || true
@@ -68,7 +68,7 @@ deps_names() {
 
 {
     echo "deps: {"
-    deps_names | sort -u | grep -v '^GhostBSD-' | while read -r namever; do
+    deps_names | sort -u | grep -Ev '^(FreeBSD|GhostBSD)-' | while read -r namever; do
         [ -n "${namever}" ] || continue
         name="${namever%-*}"
         pkg query '  "%n": { origin: "%o", version: "%v" },' "${name}"
