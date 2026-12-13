@@ -279,6 +279,10 @@ tray-icon = { path = "libs/freebsd-patches/tray-icon" }
 [patch."https://github.com/rustdesk-org/arboard"]
 arboard = { path = "libs/freebsd-patches/arboard" }
 
+# libkvm's kvm_getargv/kvm_getenvv share one static buffer; concurrent process refreshes segfault.
+[patch."https://github.com/rustdesk-org/sysinfo"]
+sysinfo = { path = "libs/freebsd-patches/sysinfo" }
+
 [package.metadata.winres]
 LegalCopyright = "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved."
 ProductName = "RustDesk"
