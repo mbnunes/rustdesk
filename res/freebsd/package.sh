@@ -93,7 +93,7 @@ RustDesk is an open source remote desktop application. This package is a
 native FreeBSD build (X11 + PulseAudio + ConsoleKit2) with a GTK3 interface.
 EOD
 messages: [
-  { message: "To let RustDesk accept incoming connections, enable the service:\n  sysrc rustdesk_enable=YES\n  service rustdesk start" }
+  { message: "To let RustDesk accept incoming connections, enable the service. It needs D-Bus running for ConsoleKit2:\n  sysrc dbus_enable=YES\n  service dbus start\n  sysrc rustdesk_enable=YES\n  service rustdesk start" }
 ]
 EOF
 cat "${WORK}/deps.ucl" >> "${WORK}/+MANIFEST"
