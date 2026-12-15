@@ -376,7 +376,7 @@ impl RemoteWorkspace {
         chat_btn.add(&chat_btn_box);
         toolbar.pack_start(&chat_btn, false, false, 0);
 
-        let files_btn = make_toolbar_icon_button("folder-symbolic", &tr("Transfer file"));
+        let files_btn = make_toolbar_icon_button("network-transmit-receive-symbolic", &tr("Transfer file"));
         toolbar.pack_start(&files_btn, false, false, 0);
 
         let fs_btn = make_toolbar_icon_button("view-fullscreen-symbolic", &tr("Fullscreen"));

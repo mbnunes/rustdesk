@@ -80,7 +80,7 @@ fn build_peer_card(
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let connect_btn = gtk::Button::with_label(&tr("Connect"));
     connect_btn.style_context().add_class("rd-primary-btn");
-    let files_btn = gtk::Button::with_label(&tr("Transfer file"));
+    let files_btn = icon_button("network-transmit-receive-symbolic", &tr("Transfer file"));
     {
         let id_c = id.clone();
         let ws = workspace.clone();
@@ -161,8 +161,7 @@ pub(crate) fn open_main_window(open_windows: Rc<Cell<usize>>, workspace: RemoteW
     let brand_lbl = gtk::Label::new(Some(&crate::get_app_name()));
     brand_lbl.set_halign(gtk::Align::Start);
     brand_lbl.style_context().add_class("rd-title");
-    let settings_btn = gtk::Button::with_label(&tr("Settings"));
-    settings_btn.set_tooltip_text(Some(&tr("Settings")));
+    let settings_btn = icon_button("preferences-system-symbolic", &tr("Settings"));
     brand_row.pack_start(&brand_lbl, true, true, 0);
     brand_row.pack_start(&settings_btn, false, false, 0);
     sidebar.pack_start(&brand_row, false, false, 0);
@@ -184,7 +183,7 @@ pub(crate) fn open_main_window(open_windows: Rc<Cell<usize>>, workspace: RemoteW
     id_value.set_selectable(true);
     id_value.set_halign(gtk::Align::Start);
     id_value.style_context().add_class("rd-id-display");
-    let copy_id_btn = gtk::Button::with_label(&tr("Copy"));
+    let copy_id_btn = icon_button("edit-copy-symbolic", &tr("Copy"));
     id_row.pack_start(&id_value, true, true, 0);
     id_row.pack_start(&copy_id_btn, false, false, 0);
     id_box.pack_start(&id_caption, false, false, 0);
@@ -202,10 +201,10 @@ pub(crate) fn open_main_window(open_windows: Rc<Cell<usize>>, workspace: RemoteW
     pwd_value.set_selectable(true);
     pwd_value.set_halign(gtk::Align::Start);
     pwd_value.style_context().add_class("rd-pwd-display");
-    let toggle_pwd_btn = gtk::Button::with_label(&tr("Show"));
+    let toggle_pwd_btn = icon_button("view-reveal-symbolic", &tr("Show"));
     let refresh_pwd_btn = gtk::Button::with_label("↻");
     refresh_pwd_btn.set_tooltip_text(Some(&tr("Refresh Password")));
-    let copy_pwd_btn = gtk::Button::with_label(&tr("Copy"));
+    let copy_pwd_btn = icon_button("edit-copy-symbolic", &tr("Copy"));
     pwd_row.pack_start(&pwd_value, true, true, 0);
     pwd_row.pack_start(&toggle_pwd_btn, false, false, 0);
     pwd_row.pack_start(&refresh_pwd_btn, false, false, 0);
@@ -256,7 +255,7 @@ pub(crate) fn open_main_window(open_windows: Rc<Cell<usize>>, workspace: RemoteW
     peer_entry.set_placeholder_text(Some(&tr("Enter Remote ID")));
     let connect_btn = gtk::Button::with_label(&tr("Connect"));
     connect_btn.style_context().add_class("rd-primary-btn");
-    let transfer_btn = gtk::Button::with_label(&tr("Transfer file"));
+    let transfer_btn = icon_button("network-transmit-receive-symbolic", &tr("Transfer file"));
     remote_row.pack_start(&peer_entry, true, true, 0);
     remote_row.pack_start(&connect_btn, false, false, 0);
     remote_row.pack_start(&transfer_btn, false, false, 0);
@@ -423,10 +422,10 @@ pub(crate) fn open_main_window(open_windows: Rc<Cell<usize>>, workspace: RemoteW
             vis.set(now_vis);
             if now_vis {
                 pwd_lbl.set_text(&ui_interface::temporary_password());
-                btn.set_label(&tr("Hide"));
+                set_btn_icon(btn, "view-conceal-symbolic", &tr("Hide"));
             } else {
                 pwd_lbl.set_text("••••••••");
-                btn.set_label(&tr("Show"));
+                set_btn_icon(btn, "view-reveal-symbolic", &tr("Show"));
             }
         });
     }
@@ -546,4 +545,19 @@ pub(crate) fn open_main_window(open_windows: Rc<Cell<usize>>, workspace: RemoteW
     }
 
     window.show_all();
+}
+
+fn icon_button(icon_name: &str, tooltip: &str) -> gtk::Button {
+    let btn = gtk::Button::new();
+    set_btn_icon(&btn, icon_name, tooltip);
+    btn.set_always_show_image(true);
+    btn
+}
+
+fn set_btn_icon(btn: &gtk::Button, icon_name: &str, tooltip: &str) {
+    btn.set_image(Some(&gtk::Image::from_icon_name(
+        Some(icon_name),
+        gtk::IconSize::Button,
+    )));
+    btn.set_tooltip_text(Some(tooltip));
 }
