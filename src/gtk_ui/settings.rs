@@ -716,6 +716,12 @@ pub(crate) fn open_settings_window(parent: &gtk::Window, initial_page: u32) {
         &build_display_tab(),
         Some(&gtk::Label::new(Some(&tr("Display")))),
     );
+    if !hbb_common::config::is_disable_account() {
+        notebook.append_page(
+            &super::account::build_account_tab(&window),
+            Some(&gtk::Label::new(Some(&tr("Account")))),
+        );
+    }
 
     vbox.pack_start(&notebook, true, true, 0);
 

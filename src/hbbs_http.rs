@@ -2,7 +2,7 @@ use hbb_common::ResultType;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-#[cfg(feature = "flutter")]
+#[cfg(any(feature = "flutter", target_os = "freebsd"))]
 pub mod account;
 pub mod downloader;
 mod http_client;

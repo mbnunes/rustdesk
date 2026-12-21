@@ -1,4 +1,9 @@
+mod accessible;
+mod account;
+mod address_book;
+mod api;
 mod cm;
+mod conn_note;
 mod file_transfer;
 mod home;
 mod remote;

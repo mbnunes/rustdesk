@@ -136,6 +136,7 @@ fn trigger_lan_discover() {
 
 pub(crate) fn open_main_window(open_windows: Rc<Cell<usize>>, workspace: RemoteWorkspace) {
     ui_interface::start_option_status_sync();
+    super::account::refresh_current_user(|| {});
     trigger_lan_discover();
 
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
@@ -301,6 +302,16 @@ pub(crate) fn open_main_window(open_windows: Rc<Cell<usize>>, workspace: RemoteW
     notebook.append_page(&recent_scroll, Some(&gtk::Label::new(Some(&tr("Recent Sessions")))));
     notebook.append_page(&fav_scroll, Some(&gtk::Label::new(Some(&tr("Favorites")))));
     notebook.append_page(&lan_vbox, Some(&gtk::Label::new(Some(&tr("Discovered")))));
+    if !hbb_common::config::is_disable_account() {
+        if !hbb_common::config::is_disable_ab() {
+            let page = super::address_book::build_tab(&window, workspace.clone(), open_windows.clone());
+            notebook.append_page(&page, Some(&gtk::Label::new(Some(&tr("Address book")))));
+        }
+        if !super::accessible::is_disabled() {
+            let page = super::accessible::build_tab(&window, workspace.clone(), open_windows.clone());
+            notebook.append_page(&page, Some(&gtk::Label::new(Some(&tr("Accessible devices")))));
+        }
+    }
     right_vbox.pack_start(&notebook, true, true, 0);
 
     main_hbox.pack_start(&sidebar, false, false, 0);

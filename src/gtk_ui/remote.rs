@@ -537,12 +537,14 @@ impl RemoteWorkspace {
         };
 
         {
-            let close_fn = close_this_tab.clone();
-            tab_close_btn.connect_clicked(move |_| close_fn());
+            let (close_fn, win, s) = (close_this_tab.clone(), window.clone(), session.clone());
+            tab_close_btn
+                .connect_clicked(move |_| super::conn_note::confirm_close(&win, &s, close_fn.clone()));
         }
         {
-            let close_fn = close_this_tab.clone();
-            disconnect_btn.connect_clicked(move |_| close_fn());
+            let (close_fn, win, s) = (close_this_tab.clone(), window.clone(), session.clone());
+            disconnect_btn
+                .connect_clicked(move |_| super::conn_note::confirm_close(&win, &s, close_fn.clone()));
         }
 
         // ===== POPULATE DISPLAY POPOVER =====
@@ -1136,6 +1138,7 @@ impl RemoteWorkspace {
             let cp = chat_panel.clone();
             let close_fn = close_this_tab.clone();
             let s = session.clone();
+            let note_peer_id = peer_id.clone();
             let pid_fmt = format_id(&peer_id);
 
             rx.attach(None, move |ev| {
@@ -1217,6 +1220,7 @@ impl RemoteWorkspace {
                     UiEvent::SetPeerInfo {
                         hostname, username, ..
                     } => {
+                        super::conn_note::query_audit_guid(&s, &note_peer_id);
                         let short = if !hostname.is_empty() {
                             format!("{hostname} ({pid_fmt})")
                         } else {
