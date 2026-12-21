@@ -125,6 +125,53 @@ mv libsciter-gtk.so target/debug
 VCPKG_ROOT=$HOME/vcpkg cargo run
 ```
 
+## How to Build on FreeBSD 15 / GhostBSD
+
+The `freebsd-native` branch builds a native `x86_64-unknown-freebsd` binary (X11 + PulseAudio, no Linuxulator) with a GTK3 GUI. It uses the system libraries through `pkg-config`, so neither vcpkg nor Sciter is needed.
+
+### Install dependencies
+
+```sh
+sudo pkg install -y \
+  rust pkgconf git llvm19 \
+  libvpx aom libyuv opus \
+  pulseaudio dbus gtk3 \
+  gstreamer1 gstreamer1-plugins \
+  libX11 libXtst libXrandr libXfixes libxcb libxkbcommon xdotool \
+  consolekit2 sudo xrandr
+```
+
+`llvm19` provides the `libclang` that bindgen needs; the clang in the base system does not ship it.
+
+### Build
+
+```sh
+git clone --recurse-submodules -b freebsd-native https://github.com/mbnunes/rustdesk
+cd rustdesk
+export LIBCLANG_PATH=/usr/local/llvm19/lib
+cargo build --release --bin rustdesk --features linux-pkg-config
+```
+
+The binary is written to `target/release/rustdesk`.
+
+### Install
+
+```sh
+./res/freebsd/install.sh --build --with-service   # install binary, launcher and rc.d service
+./res/freebsd/install.sh --uninstall              # remove it again
+```
+
+Or build a `.pkg` and a tarball as the release workflow does:
+
+```sh
+sh res/freebsd/package.sh v1.5.4-freebsd.1 dist
+sudo pkg add ./dist/rustdesk-*.pkg
+sudo sysrc rustdesk_enable=YES
+sudo service rustdesk start
+```
+
+See [res/freebsd/README.md](res/freebsd/README.md) for the manual install steps, usage and the FreeBSD-specific changes.
+
 ## How to build with Docker
 
 Begin by cloning the repository and building the Docker container:

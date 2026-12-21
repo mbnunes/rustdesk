@@ -8,13 +8,15 @@ This branch (`freebsd-native`) compiles and runs RustDesk **natively on FreeBSD 
 
 ```sh
 sudo pkg install \
-  rust pkgconf clang \
+  rust pkgconf git llvm19 \
   libvpx aom libyuv opus \
   pulseaudio dbus gtk3 \
-  gstreamer1 gstreamer1-plugins gstreamer1-plugins-base \
+  gstreamer1 gstreamer1-plugins \
   libX11 libXtst libXrandr libXfixes libxcb libxkbcommon xdotool \
   consolekit2 sudo xrandr
 ```
+
+`llvm19` provides the `libclang` that bindgen needs; the clang in the base system does not ship it.
 
 ## 2. Build & Test Natively on FreeBSD
 
@@ -22,6 +24,7 @@ Initialize submodules (if not already done) and build with `linux-pkg-config` so
 
 ```sh
 git submodule update --init --recursive
+export LIBCLANG_PATH=/usr/local/llvm19/lib
 cargo test -p base
 cargo test --lib --features linux-pkg-config
 cargo build --release --bin rustdesk --features linux-pkg-config
