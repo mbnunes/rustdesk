@@ -1373,6 +1373,27 @@ fn is_system_preparing_for_sleep() -> bool {
     }
 }
 
+/// LightDM hands the greeter's Xorg to the user session, so a `--tray` spawned by the
+/// greeter account's `--server` outlives it and shows a second icon. The new user's
+/// `--server` cannot kill it: its `pkill` runs under a different uid.
+#[cfg(target_os = "freebsd")]
+fn stop_tray_of_previous_user(prev_uid: &str, uid: &str) {
+    if prev_uid == uid || prev_uid.parse::<u32>().is_err() {
+        return;
+    }
+    let pattern = format!("{} --tray", crate::get_app_name().to_lowercase());
+    match std::process::Command::new("pkill")
+        .args(["-U", prev_uid, "-f", &pattern])
+        .status()
+    {
+        Ok(status) if status.success() => {
+            log::info!("Stopped --tray of previous session user {prev_uid}")
+        }
+        Ok(_) => {}
+        Err(e) => log::warn!("Failed to stop --tray of user {prev_uid}: {e}"),
+    }
+}
+
 // to-do: stop_server(&mut user_server); may not stop child correctly
 // stop_rustdesk_servers() is just a temp solution here.
 fn force_stop_server() {
@@ -1482,6 +1503,8 @@ pub fn start_os_service() {
             display = desktop.display.clone();
             xauth = desktop.xauth.clone();
 
+            #[cfg(target_os = "freebsd")]
+            let prev_uid = uid.clone();
             // try start subprocess "--server"
             if should_start_server(
                 !desktop.is_wayland(),
@@ -1493,6 +1516,8 @@ pub fn start_os_service() {
                 &mut user_server,
             ) {
                 force_stop_server();
+                #[cfg(target_os = "freebsd")]
+                stop_tray_of_previous_user(&prev_uid, &uid);
                 start_server(Some(&desktop), &mut user_server);
             }
         } else {
