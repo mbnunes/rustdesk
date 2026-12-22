@@ -539,6 +539,7 @@ pub(crate) fn open_main_window(open_windows: Rc<Cell<usize>>, workspace: RemoteW
                     st_lbl.set_text(&format!("● {}", tr("Connecting...")));
                 }
             }
+            st_lbl.set_tooltip_text(Some(&st_lbl.text()));
             glib::ControlFlow::Continue
         });
     }
