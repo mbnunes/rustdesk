@@ -83,6 +83,16 @@ pub(crate) fn handle_unauthorized() {
     notify_account_changed();
 }
 
+/// The stored token belongs to `old_api`; once the API server changes, drop it as the official
+/// client does, or every connection keeps waiting for a key exchange an OSS hbbs never sends.
+pub(crate) fn handle_api_server_changed(old_api: &str) {
+    if old_api.is_empty() || old_api == ui_interface::get_api_server() || access_token().is_empty()
+    {
+        return;
+    }
+    handle_unauthorized();
+}
+
 /// Runs `work` on a plain thread (the HTTP helpers build their own runtime)
 /// and hands the result to `done` on the GTK main loop.
 pub(crate) fn run_in_background<T: Send + 'static>(

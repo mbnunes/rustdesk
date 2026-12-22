@@ -494,6 +494,7 @@ fn build_network_tab() -> gtk::ScrolledWindow {
         let key_e = key_entry.clone();
         let st = srv_status.clone();
         srv_save_btn.connect_clicked(move |_| {
+            let old_api = ui_interface::get_api_server();
             ui_interface::set_option(
                 keys::OPTION_CUSTOM_RENDEZVOUS_SERVER.to_owned(),
                 id_e.text().trim().to_owned(),
@@ -507,6 +508,7 @@ fn build_network_tab() -> gtk::ScrolledWindow {
                 api_e.text().trim().to_owned(),
             );
             ui_interface::set_option(keys::OPTION_KEY.to_owned(), key_e.text().trim().to_owned());
+            super::account::handle_api_server_changed(&old_api);
             st.set_text(&tr("Successful"));
         });
     }
