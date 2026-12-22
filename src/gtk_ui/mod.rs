@@ -763,7 +763,12 @@ pub(crate) fn show_password_dialog_async(
 
     let active_ref = active_dialog.clone();
     let entry_ref = entry.clone();
+    // dlg.close() emits a second response (DeleteEvent); without this guard it would cancel the session.
+    let answered = Cell::new(false);
     dialog.connect_response(move |dlg, resp| {
+        if answered.replace(true) {
+            return;
+        }
         if resp == gtk::ResponseType::Ok {
             let pwd = entry_ref.text().to_string();
             let rem = remember.is_active();
@@ -823,7 +828,12 @@ pub(crate) fn show_2fa_dialog_async(
 
     let active_ref = active_dialog.clone();
     let entry_ref = entry.clone();
+    // dlg.close() emits a second response (DeleteEvent); without this guard it would cancel the session.
+    let answered = Cell::new(false);
     dialog.connect_response(move |dlg, resp| {
+        if answered.replace(true) {
+            return;
+        }
         if resp == gtk::ResponseType::Ok {
             session.send2fa(entry_ref.text().to_string(), trust.is_active());
         } else {
@@ -877,7 +887,12 @@ pub(crate) fn show_insecure_connection_dialog_async(
     replace_active_dialog(&active_dialog, Some(dialog.clone()));
 
     let active_ref = active_dialog.clone();
+    // dlg.close() emits a second response (DeleteEvent); without this guard it would cancel the session.
+    let answered = Cell::new(false);
     dialog.connect_response(move |dlg, resp| {
+        if answered.replace(true) {
+            return;
+        }
         session.continue_insecure_connection(resp == gtk::ResponseType::Ok);
         active_ref.borrow_mut().take();
         dlg.close();
