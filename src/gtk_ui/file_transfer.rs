@@ -840,7 +840,12 @@ pub(crate) fn open_file_transfer_window(
                     replace_active_dialog(&act_dlg, Some(dlg.clone()));
                     let s2 = s.clone();
                     let act_ref = act_dlg.clone();
+                    // d.close() emits a second response (DeleteEvent); without this guard it would skip the file.
+                    let answered = Cell::new(false);
                     dlg.connect_response(move |d, resp| {
+                        if answered.replace(true) {
+                            return;
+                        }
                         s2.set_confirm_override_file(
                             id,
                             file_num,
@@ -874,7 +879,12 @@ pub(crate) fn open_file_transfer_window(
                     replace_active_dialog(&act_dlg, Some(dlg.clone()));
                     let s2 = s.clone();
                     let act_ref = act_dlg.clone();
+                    // d.close() emits a second response (DeleteEvent); without this guard it would cancel the job.
+                    let answered = Cell::new(false);
                     dlg.connect_response(move |d, resp| {
+                        if answered.replace(true) {
+                            return;
+                        }
                         if resp == gtk::ResponseType::Ok {
                             s2.confirm_delete_files(id, file_num);
                         } else {
